@@ -77,14 +77,14 @@
       ]
     },
     "proven": {
-      "description": "Cloud runs only, and only when the server can check the proof against the stored query results. Until then the best level is Likely.",
+      "description": "Cloud runs only. The server rebuilds each check from the query results it stored for the run: a proof item counts toward Proven only when a finding it cites carries a stored result (an evidence ref made from a command_id of this run), and the server compares the stored values with the rule threshold itself. A number you write in a finding or in the verdict is never the source. When any check is not backed, the claim shows at the level Likely. A computer run never reaches Proven: it shows Likely at most, checked by the client.",
       "checks": [
-        "rule_read: the rule threshold",
-        "value_rebuilt: the alert value rebuilt from raw data",
-        "flaw_removed: the value recomputed with the flaw removed, on the safe side of the threshold",
-        "baseline: over the run's baseline days",
-        "onset, and onset_change when a change_refs entry with the role regression_source or first_bad explains it",
-        "impact_checked"
+        "rule_read: a stored read of the alert rules that holds the alert's own rule (its uid, or its name from the alertname label of the alert text), with a threshold and a for duration; a list with another rule only backs nothing",
+        "value_rebuilt: a stored query result with a value on the firing side of that threshold; when the alert text names a value, a stored value within 2 percent of it",
+        "flaw_removed: a second stored query result (another command, another expression) whose every value is on the safe side of the threshold",
+        "baseline: a stored query result with data that reaches back to the start of the run's baseline and on to the start of its window",
+        "onset: a stored query result with data that covers the time you give as the onset; onset_change too when a change_refs entry with the role regression_source or first_bad explains it: a GitHub read of this run that recorded the same repository, kind and ref or commit (at least 7 characters), with a read time not more than 5 minutes after the onset",
+        "impact_checked: a stored query result read without an error, and customer_signal the same, for the customer-facing signal among the signals checked (the server checks that the read worked, not which signal it is)"
       ]
     }
   },
@@ -119,6 +119,7 @@
     "Judge the alert first. Rebuild the alert's own value, compute the value with the flaw removed, compare both with the threshold and with the baseline, and say whether the condition is new, standing or cleared.",
     "Say expected_behavior when nothing is broken: the system does what it was built to do, or a third party does. Name the owner. Cite a finding that confirms it with a link or a command, rule out the dangerous alternative in ruled_out, and check the customer impact. The server shows it as clear only when all of that is there, and lists what is missing otherwise.",
     "Name one verdict. When the proof is missing, send not_sure and say what is missing in the findings. The server also downgrades a claim without proof, so an honest not_sure costs nothing.",
+    "Always send a verdict for a run whose pickup lists alert_verdict_v1. Advertise alert_verdict_v1 (or diagnosis_verdict_v1) in protocol_capabilities at pickup when you send verdicts: then a completion of an alert run with no verdict gets the advice alert_verdict_missing, and a dry run (completion_repairs_v1) lists it as a repair with advice true. It never blocks the completion. A client that advertised neither gets no such advice.",
     "A false alarm needs the rule: read the alert rules, cite that finding (it shows the rule's expression or version, a metric query under the rule is not the rule) and name it in the proof item rule_read. Without it the proof item does not count and the warning false_alarm_without_rule comes back.",
     "onset.since and every time are RFC 3339. A computer client that sends an unreadable time gets a 400 field error, like any other time field of the result.",
     "A proof item is done only when you checked it in this run and a finding of this run shows it. Never mark an item done from memory or from the text of the alert.",

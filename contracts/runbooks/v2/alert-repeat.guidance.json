@@ -1,0 +1,36 @@
+{
+  "title": "Investigation result: does the earlier cause of a known alert still hold",
+  "description": "How to answer a repeat run of a known alert. When the same alert fires again and something changed (a new host, a higher severity, a value out of range, more hosts than ever, still firing, a person said it is real or asked to look again), the run starts with the earlier answer as a cause lead of kind alert_repeat (contracts/v2/cause-lead.guidance.json): source_run_id names the earlier run and what_changed says what is different now. The pickup lists alert_repeat_v1 in server_capabilities only for such a run. Advertise alert_repeat_v1 in protocol_capabilities at that pickup, and then send result_summary.repeat_check when you complete. Every rule here is advice: the server never rejects a result for repeat_check. A repeat check never sets, proposes or accepts a root cause: a person accepts a root cause. Every example is made-up data.",
+  "x-capability": "alert_repeat_v1",
+  "x-fields": {
+    "run_id": "The source_run_id of the alert_repeat hint. Any other value removes the field (repeat_check_dropped).",
+    "holds": "yes when a finding of this run shows the earlier cause again for what changed, no when it does not hold, unsure when the run could not tell.",
+    "checked": "One plain sentence of 20 words or fewer: what this run checked of the thing that changed."
+  },
+  "x-guidance": [
+    "Test what changed first: query the new host, the new time or the new value before anything else, and record what the query showed.",
+    "Send holds yes only with a finding of this run that names what changed: the new host, or a query of the time it changed. Without one the server answers with the advice repeat_check_without_proof and keeps the field.",
+    "Send holds no when the earlier cause does not explain what changed, and find the cause of this run as you would for any run.",
+    "Send holds unsure when the run could not tell. It is a fair answer, not a failure.",
+    "Send repeat_check only with an alert_repeat hint in context.suspected_cause_hints: run_id is its source_run_id. A pickup can list alert_repeat_v1 and carry no hint, when the earlier answer has left the plan's history window; then leave the field out.",
+    "Send repeat_check only when the pickup lists alert_repeat_v1 and you advertised it. From a client that did not advertise it, for a run with no alert_repeat lead, or with a run_id that is not the lead's source_run_id, a holds that is not yes, no or unsure, or an empty checked, the server removes the field with the advice repeat_check_dropped.",
+    "checked gets the text checks of result-summary.guidance.json: text_too_long over 20 words, filler_phrase and raw_id_in_text.",
+    "A dry run (completion_repairs_v1) lists repeat_check_dropped and repeat_check_without_proof as repairs with advice true: ready stays true."
+  ],
+  "x-warnings": [
+    "repeat_check_dropped",
+    "repeat_check_without_proof"
+  ],
+  "x-examples": {
+    "repeat_check_holds": {
+      "run_id": "run-7f3a",
+      "holds": "yes",
+      "checked": "Read CPU on build-1 from 02:05 to 02:35 UTC: the same nightly build job."
+    },
+    "repeat_check_new_cause": {
+      "run_id": "run-7f3a",
+      "holds": "no",
+      "checked": "CPU on build-1 rose at 14:10 UTC with no build job running."
+    }
+  }
+}

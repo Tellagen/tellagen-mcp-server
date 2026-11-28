@@ -1,6 +1,6 @@
 {
   "title": "Investigation result: the words a responder reads",
-  "description": "How to write the text a responder reads in the result of an investigation run: the headline claim (conclusion.summary, stored as the verdict), the answer line, the blocking question and every claim, summary, action and explanation. The server accepts any text. It adds the advice warnings headline_too_long, question_not_a_question, source_gap_as_question, text_too_long, filler_phrase and raw_id_in_text (and coverage_not_needed_without_reason, coverage_checked_without_proof for a coverage entry in state checked that no step, finding or trace step of the run backs, and server_owned_field_ignored for a conclusion.tone, conclusion.eyebrow, outcome_state or headline that Tellagen works out itself) to the completion response and to the run's quality_warnings, and never rejects the result for them. A dry run (completion_repairs_v1) lists each text warning, and source_gap_as_question, as a repair with advice true: ready stays true, because the run would complete as it is. They apply whether or not the client advertised diagnosis_structure_v1.",
+  "description": "How to write the text a responder reads in the result of an investigation run: the headline claim (conclusion.summary, stored as the verdict), the answer line, the blocking question and every claim, summary, action and explanation. The server accepts any text. It adds the advice warnings headline_too_long, question_not_a_question, source_gap_as_question, text_too_long, filler_phrase, raw_id_in_text, figure_without_claim and figure_title_is_sentence (and coverage_not_needed_without_reason, coverage_checked_without_proof for a coverage entry in state checked that no step, finding or trace step of the run backs, and server_owned_field_ignored for a conclusion.tone, conclusion.eyebrow, outcome_state or headline that Tellagen works out itself) to the completion response and to the run's quality_warnings, and never rejects the result for them. A dry run (completion_repairs_v1) lists each text warning, the two figure warnings, plain_status_dropped and source_gap_as_question as a repair with advice true: ready stays true, because the run would complete as it is. They apply whether or not the client advertised diagnosis_structure_v1. The file also holds the writing rules of the plain Diagnosis tab (one fact in each sentence, times as HH:MM UTC, a headline that matches the stored values) and the rules of current_state and still_possible (plain_status_v1). Every example is made-up data.",
   "x-limits": {
     "headline_max_words": 15,
     "answer_max_words": 15,
@@ -12,23 +12,38 @@
     "ruled_out_explanation_max_words": 30,
     "coverage_summary_max_words": 20,
     "unknown_label_max_words": 12,
-    "customer_impact_label_max_words": 15
+    "customer_impact_label_max_words": 15,
+    "current_state_text_max_words": 20,
+    "ruled_out_still_possible_max_words": 20,
+    "figure_title_max_words": 10,
+    "repeat_check_checked_max_words": 20
   },
   "x-guidance": [
     "The headline claim states one cause in at most 15 words. Name what broke and why, in plain words. Put the detail, the numbers and the other possible causes in findings, causal_paths and ruled_out, not in the headline.",
     "A blocking question is a gap finding that a person has to answer before the diagnosis can be trusted. Write its claim as one real question that ends with a question mark and that a person with access to the system can answer with a fact. Do not write it as a statement about what is unknown.",
     "Ask one thing in a blocking question. If you have two questions, post two gap findings. Put what you already checked in the evidence summary, not in the question.",
     "If the headline is over 15 words, completion answers with the warning headline_too_long and keeps the result. If a blocking question does not end with a question mark, completion answers with question_not_a_question and keeps the result. Fix the sentence and send the result again when you can; the run is not failed either way.",
-    "Keep every sentence short. The limits in words are: answer 15, claim of a causal step 20, claim of a finding 20, evidence summary of a finding 60 (three sentences at most), action title 12, action summary 20, ruled-out explanation 30, coverage summary or reason 20, unknown label 12, customer impact label 15. A text over its limit completes with the warning text_too_long, which names the path, the count and the limit; the page folds it behind Show more.",
+    "Keep every sentence short. The limits in words are: answer 15, claim of a causal step 20, claim of a finding 20, evidence summary of a finding 60 (three sentences at most), action title 12, action summary 20, ruled-out explanation 30, coverage summary or reason 20, unknown label 12, customer impact label 15, the text of current_state 20, still_possible of a ruled-out cause 20. The title of a step figure has 10 words at most (its own warning is figure_title_is_sentence). A text over its limit completes with the warning text_too_long, which names the path, the count and the limit; the page folds it behind Show more.",
     "Do not repeat a rule of this protocol in your text. The page shows who decides.",
     "The phrases in x-banned-phrase-openers are filler only at the start of a sentence: a sentence that opens with Based on the is flagged, a fact that says the threshold is based on the p99 latency is not.",
     "A source you could not read is a coverage entry in state gap or not_configured, not a gap finding. Say why in reason (wrong_account, not_connected, auth_expired, error or no_source), whether reading it again can help in retryable (true by default, false for no_source) and, if you want, one sentence of at most 200 characters in detail. A gap finding is for a question a person can answer. If an open gap finding is for a source that coverage lists as not read, completion answers with source_gap_as_question and keeps the result. A gap finding whose claim ends with a question mark is a real question and needs no coverage entry, so gap_without_coverage skips it.",
     "A finding states a fact. Do not write in the first person; a source you did not read is a coverage entry, not a sentence.",
     "Do not put a raw id in a sentence: a number of 9 digits or more, such as a run or job number, or a hex string of 12 characters or more. Put the id in links and name the thing in words. A short commit id of 7 characters or a pull request number such as #421 is fine. A long number followed by a unit word, such as 107374182400 bytes, is a measurement and is fine. The warning is raw_id_in_text.",
+    "The raw id check also reads the text around your proof: the result_summary of every evidence ref (of a finding, a causal step, a recommended action and the question verification), the title of a step or action figure, the label and the caption of each key figure (stats item) and the note of a log line. An epoch such as 1763721425 is a raw number: write the time as HH:MM UTC. The query, the command and the links of an evidence ref are not checked: raw values belong there, and so does the result_sample.",
     "When the run's question asks what to do, write result_summary.answer: one plain sentence of at most 15 words that answers it directly. Leave it out when the run had no question beyond the default. When an action changes a file, add a diff figure of the exact lines to the action (recommended_actions[].figure). Both need the server capability action_answer_v1.",
     "A source you skipped on purpose is a coverage entry in state not_needed with a reason of at most 20 words (coverage_not_needed_v1). It is not checked, and it is not a gap. Never send checked for a source nobody read.",
     "In a compare figure, never put a limit or a budget in before. Give the row its own limit instead (figure_limits_v1): the row then reads after against limit and needs no before.",
-    "Four evidence rules are checked when a run on an alert completes, but only in a workspace where the release flag alert_verdicts is on (a run that did not come from an alert, and a workspace with the flag off, get none of them), whatever the client advertised, and each only advises: cause_without_runtime_evidence (every source of the chain is code or documents, so the diagnosis shows as a hypothesis: read a runtime source that shows the cause happening), empty_result_link_dropped (a query that returned no rows, by its stored result or its summary, is not a link to cite: the links of its evidence are removed, except for a step or finding that says nothing was found), step_names_fix_not_cause (a claim that names a missing filter or expected behavior describes a fix, not a cause) and false_alarm_without_rule (see alert-verdict.guidance.json)."
+    "Four evidence rules are checked when a run on an alert completes, but only in a workspace where the release flag alert_verdicts is on (a run that did not come from an alert, and a workspace with the flag off, get none of them), whatever the client advertised, and each only advises: cause_without_runtime_evidence (every source of the chain is code or documents, so the diagnosis shows as a hypothesis: read a runtime source that shows the cause happening), empty_result_link_dropped (a query that returned no rows, by its stored result or its summary, is not a link to cite: the links of its evidence are removed, except for a step or finding that says nothing was found), step_names_fix_not_cause (a claim that names a missing filter or expected behavior describes a fix, not a cause) and false_alarm_without_rule (see alert-verdict.guidance.json).",
+    "Write one fact in each sentence. Words an engineer uses are fine: p95, 5xx, long-poll, ReplicaSet, OOMKilled. Names that exist only inside your client are not: a tool name, a step id, a cause key or the name of a field of this protocol never appears in a sentence a responder reads.",
+    "Write a time as HH:MM UTC, for example 11:28 UTC. Add the date when the run window spans more than one day, for example 21 Nov 23:50 UTC. Never write an epoch or a run id in a sentence: they go in the query, the command or the links of the evidence.",
+    "The headline must match the stored values. Before you name a time or a number in the headline or in a cause claim, read it from the query result you cite, not from the alert text or from memory. A cause claim names what kept the value over the limit, not the last event before the alert: if the stored metric crossed its limit at 11:28, do not blame a miss at 11:37.",
+    "A blocking question names the host or the system it is about, so the person knows where to look: ask about the cleanup job on worker-3, not about the job.",
+    "The first recommended action is an instruction that names where: the dashboard id, the file or the host. Start its title with a verb. Open dashboard ops-jobs and check the Last run panel of worker-3 is an instruction; Monitoring should be reviewed is not.",
+    "A step figure has no takeaway line of its own, so the claim of its step is the sentence that says what the figure shows. Give every step that has a figure a claim of three words or more. A step with a figure and an empty or shorter claim completes with the warning figure_without_claim and keeps the result.",
+    "The title of a figure is a name, not a sentence: what the figure measures, in 10 words or fewer, with no full stop at the end. Say what happened in the claim of the step. A step figure whose title ends with a full stop or has more than 10 words completes with the warning figure_title_is_sentence and keeps the result.",
+    "result_summary.current_state answers Still happening? (plain_status_v1). state is ongoing, stopped or unknown; text is your answer in one or two short sentences of 20 words or fewer in all, and it is required: a current_state with no text is removed. Send it when a query of the run shows the value now or at the end of the run window: say where it is still visible and whether users are affected. Send unknown when no query of the run shows it; never guess. Leave current_state out when the run had no problem to follow (a question about a past event).",
+    "ruled_out[].still_possible is one sentence of 20 words or fewer that says what the ruled-out entry does not exclude (plain_status_v1). Send it only when the proof leaves a narrower case open, for example one failure inside a window the query cannot see. Leave it out when the entry is ruled out whole. Do not repeat the explanation in it.",
+    "Send current_state and still_possible only when the pickup lists plain_status_v1 in server_capabilities, and advertise plain_status_v1 in your protocol_capabilities at that pickup. From a client that did not advertise it the server removes both fields and answers with the advice plain_status_dropped. From a client that did, a state that is not ongoing, stopped or unknown is refused with 400 plain_status_invalid (a dry run lists it as a repair that blocks). Both texts get the text checks: text_too_long over 20 words, filler_phrase and raw_id_in_text. An amendment may carry both fields."
   ],
   "x-examples": {
     "headline": {
@@ -50,6 +65,46 @@
     "finding_evidence_summary": {
       "good": "The pool reached 100 of 100 connections at 14:02. Errors began 40 seconds later. The pool recovered after the restart at 14:20.",
       "bad": "Run 43852571837 failed. I could not find a written paging policy. This is a proposal. A person decides."
+    },
+    "one_fact_per_sentence": {
+      "good": "The cleanup job stopped at 11:28 UTC. Its last-run age then stayed over 50 minutes.",
+      "bad": "The cause_key job_stalled was confirmed by step-3, where the job, which had been running since the deploy and was also slower than before, stopped while the queue grew and the alert fired."
+    },
+    "time_in_a_sentence": {
+      "good": "The job wrote its last-run time at 10:37, 10:38 and 11:07 UTC.",
+      "bad": "Write times 10:37:05, 10:38:14 and 11:07:03 (epoch 1763721425, 1763721494, 1763723223), value 1763721494 in run 43852571837."
+    },
+    "headline_matches_stored_values": {
+      "good": "The cleanup job has not run since 11:28 UTC, so its last-run age keeps rising.",
+      "bad": "The last-run age passed 50 minutes because of the missed run at 11:37."
+    },
+    "blocking_question_names_the_system": {
+      "good": "Did someone stop the cleanup job on worker-3 by hand at 11:28 UTC?",
+      "bad": "Was the job stopped?"
+    },
+    "first_recommended_action": {
+      "good": "Open dashboard ops-jobs and check the Last run panel of worker-3.",
+      "bad": "Monitoring should be reviewed."
+    },
+    "figure_title": {
+      "good": "Last-run age of the cleanup job",
+      "bad": "The cleanup job stopped writing its last-run time at 11:28."
+    },
+    "step_claim_with_figure": {
+      "good": "The last-run age passed 50 minutes at 11:28 UTC.",
+      "bad": "Age."
+    },
+    "current_state": {
+      "good": "current_state: {\"state\": \"ongoing\", \"text\": \"On the panel, yes. The age reads 62 minutes at 12:30 UTC. Users are not affected.\"}",
+      "bad": "current_state: {\"state\": \"ongoing\", \"text\": \"Based on the data I read it is likely that the issue may still be ongoing (value 1763721494), but this was not verified.\"}"
+    },
+    "current_state_unknown": {
+      "good": "current_state: {\"state\": \"unknown\", \"text\": \"No query of the run reads the panel after 11:40 UTC.\"}",
+      "bad": "current_state: {\"state\": \"stopped\", \"text\": \"It has probably recovered by now.\"}"
+    },
+    "still_possible": {
+      "good": "ruled_out: {\"label\": \"Expired API token\", \"explanation\": \"Every request of the job between 11:00 and 12:00 UTC got 200.\", \"still_possible\": \"One failed request at 11:37, such as a single 401.\"}",
+      "bad": "ruled_out: {\"label\": \"Expired API token\", \"explanation\": \"Every request got 200.\", \"still_possible\": \"Every request got 200, so the token is not the cause.\"}"
     }
   },
   "x-banned-phrases": [

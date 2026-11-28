@@ -1,0 +1,50 @@
+{
+  "title": "Runbook lessons on a question check",
+  "description": "How to attach a runbook lesson to a yes or no check of a blocking question, so that a person's answer can teach a service's runbook. The server lists runbook_lessons_v1 in server_capabilities at pickup. A client sends runbook_lesson only then, and advertises runbook_lessons_v1 in protocol_capabilities. A client that did not advertise it keeps its checks; the server drops only the lesson, with no error. A lesson builds on question_checks_v1 (it belongs to a check). A lesson is a proposal: it never edits a runbook, and it counts only after a person answers the check yes.",
+  "x-capability": "runbook_lessons_v1",
+  "x-limits": {
+    "lesson_service_max_chars": 120,
+    "lesson_proposed_step_max_chars": 300
+  },
+  "x-fields": {
+    "checks[].runbook_lesson": "Optional, on a check of a gap finding: what a yes would teach a runbook, {service, purpose, proposed_step}.",
+    "checks[].runbook_lesson.service": "The service whose runbook would learn it, as the incident names it. At most 120 characters.",
+    "checks[].runbook_lesson.purpose": "rollback_method (how this service is rolled back), restart_method (how it is restarted or recovered) or known_behavior (something that looks wrong and is normal, or a change that must not be made).",
+    "checks[].runbook_lesson.proposed_step": "The step as one plain sentence a responder would follow, at most 300 characters. A wrong value is refused with 400 finding_checks_invalid."
+  },
+  "x-guidance": [
+    "Add a lesson only when the check asks how this team does something that a runbook could hold, such as how to roll back, how to restart or what not to touch. Do not add one to a check that only asks for a fact of this incident.",
+    "Write proposed_step as the step a responder would follow next time, in plain words. Name the tool or the button the person named in the check. Never invent a command, a flag or a version; only what the check says.",
+    "The check question and the lesson say the same thing. A yes to the question must mean that the proposed step is right.",
+    "A person answers the check. A no or a not sure teaches nothing, and Tellagen keeps the lesson out of every list. Do not treat the lesson as confirmed.",
+    "A lesson never edits a runbook. A person adds it from the service's runbook page, or a postmortem suggestion cites it and a person accepts that suggestion."
+  ],
+  "x-examples": {
+    "check_with_lesson": {
+      "good": {
+        "source": "Deploy history",
+        "question": "Is 'Deploy to region' with an older commit how you roll back the auth service?",
+        "runbook_lesson": {
+          "service": "auth",
+          "purpose": "rollback_method",
+          "proposed_step": "Run 'Deploy to region' with the last good commit."
+        }
+      },
+      "bad": {
+        "source": "Deploy history",
+        "question": "Did the deploy at 10:42 cause the errors?",
+        "runbook_lesson": {
+          "service": "auth",
+          "purpose": "rollback_method",
+          "proposed_step": "kubectl rollout undo deployment/auth --to-revision=41"
+        }
+      }
+    }
+  },
+  "x-postmortem": {
+    "description": "Answered lessons and the fix choices of an incident reach the postmortem runbook analysis as evidence. A finding record carries its checks and answers. A fix_decision record carries the option a person chose and the options marked not recommended, with their reasons. A candidate may cite them in supporting_evidence.",
+    "lesson_finding_ids": "Ids of gap findings of the cited run whose check carries a lesson a person answered yes. A gap alone cannot prove an executable check, but an answered lesson can teach a step.",
+    "fix_decision_ids": "Ids of fix_decision records of the cited run (the choices on show).",
+    "relation": "Use extends when the service already has a runbook, and new when it has none."
+  }
+}
