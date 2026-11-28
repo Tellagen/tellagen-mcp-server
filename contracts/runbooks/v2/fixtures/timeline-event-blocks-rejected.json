@@ -124,6 +124,18 @@
       ]}],
       "field": "blocks[0].lines",
       "message": "has 2 lines but matched is 1"
+    },
+    {
+      "name": "a sparkline with three values",
+      "blocks": [{"type": "stats", "items": [{"label": "p95 latency", "value": "4.2 s", "spark": {"values": [0.4, 2.1, 4.2], "window_seconds": 3600}}]}],
+      "field": "blocks[0].items[0].spark.values",
+      "message": "needs 4 to 60 values (got 3)"
+    },
+    {
+      "name": "a sparkline window of less than a minute",
+      "blocks": [{"type": "stats", "items": [{"label": "p95 latency", "value": "4.2 s", "spark": {"values": [0.4, 0.9, 2.1, 4.2], "window_seconds": 30}}]}],
+      "field": "blocks[0].items[0].spark.window_seconds",
+      "message": "must be a whole number of seconds from 60 to 2592000"
     }
   ]
 }

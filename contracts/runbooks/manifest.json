@@ -1,17 +1,22 @@
 {
-  "contract_version": "2026-11-21.1",
-  "bundle_sha256": "38947ada2406249094e61152b169be4f7aa2025cd5587e43fe4ab97549777668",
+  "contract_version": "2026-11-28.1",
+  "bundle_sha256": "4b938bd6d67acd3ef75a1056baa23f21345c19e31fa55493e67ef48db8e422a3",
   "bundle_digest_algorithm": "sha256(sorted(path + NUL + file_sha256 + LF))",
   "files": [
     {
+      "path": "v2/alert-repeat.guidance.json",
+      "sha256": "5a2a55be2c95cac75b2814fbe52cec8e0101ce136803be11b438255c30f8abd8",
+      "bytes": 3337
+    },
+    {
       "path": "v2/alert-verdict.guidance.json",
-      "sha256": "3c7bbf302e75b93ca6b1fa04c4a6cf10079365d2822652dd33481fdb4040d95c",
-      "bytes": 13955
+      "sha256": "8570a5afb8a094aa392a334762bd1526ddd3aa19dca6d9b10230341577319be8",
+      "bytes": 15671
     },
     {
       "path": "v2/cause-lead.guidance.json",
-      "sha256": "0ad3548b1b2f43605ad76f7f5c4b742d1ab399788618c0fb7806b7ad7b7dfb2c",
-      "bytes": 2641
+      "sha256": "87b97646fb6cb94b2759923fe7e1eec02c285da98349931b79e2f6e33aedb130",
+      "bytes": 5264
     },
     {
       "path": "v2/channel-note.guidance.json",
@@ -20,8 +25,8 @@
     },
     {
       "path": "v2/client-protocol.json",
-      "sha256": "886bb00ccdf4302fb1b8e504e9b3eafdc8ca6cb7598f7fd4e06f7372dcdf1911",
-      "bytes": 40508
+      "sha256": "2fb9e84cd7cab11148a97244e30f9d09b49556dcb75ffb01ced49f03a2117ba5",
+      "bytes": 42207
     },
     {
       "path": "v2/client-writes.guidance.json",
@@ -60,8 +65,8 @@
     },
     {
       "path": "v2/fixtures/timeline-event-blocks-rejected.json",
-      "sha256": "21886fb5e1d785c5782ca48a4c358e3285992827d3b5e0d98dc5015f6233f8a1",
-      "bytes": 6459
+      "sha256": "e6f32bf48fbbd1e77eceee01ba68739a55845686c4c519a2686c2dc0ac730927",
+      "bytes": 7129
     },
     {
       "path": "v2/fixtures/timeline-event-with-blocks.json",
@@ -80,18 +85,23 @@
     },
     {
       "path": "v2/result-summary.guidance.json",
-      "sha256": "49fdf4bd645f2f5ac43ea083c9a9100506b0ea8523bb7055b1ae286393d3edba",
-      "bytes": 8263
+      "sha256": "ae54cb8ccf795df37ed00b139ece9cffa8d848c6f988071ae1e3be028c90dc05",
+      "bytes": 15473
     },
     {
       "path": "v2/runbook-definition.schema.json",
-      "sha256": "d6db0e9e0f2cfd1ab79ab98927a2be905353937d443c8bb780b7b85f9682cecc",
-      "bytes": 14750
+      "sha256": "84149f12f432403e9f37e365a67ac1eb6a8d90aab9109210d29c70a3e7a18138",
+      "bytes": 15085
+    },
+    {
+      "path": "v2/runbook-lessons.guidance.json",
+      "sha256": "e21835b8184e15ae3cacbf4fab48249c31575aba01c547e96b1c7eeb3113699d",
+      "bytes": 3916
     },
     {
       "path": "v2/timeline-event-blocks.schema.json",
-      "sha256": "ff84b0b9ebb6a97b123c1c318548af31a74fcf95cc28a452edeeb2027b34df98",
-      "bytes": 31536
+      "sha256": "a11b472d94ae020e45b7336bd71cfec41646fce14a2ae94c8a55c07d936a80b2",
+      "bytes": 33133
     }
   ]
 }
