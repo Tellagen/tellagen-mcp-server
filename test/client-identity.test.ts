@@ -7,6 +7,7 @@ import {
   cleanIdentityValue,
   identityFromClientInfo,
   legacyClientName,
+  pluginVersion,
   reportedClientName,
 } from "../src/identity.js";
 import { createServer } from "../src/server.js";
@@ -63,6 +64,7 @@ describe("what Tellagen is told about the client", () => {
     fetchSpy = vi.spyOn(globalThis, "fetch");
     vi.stubEnv("TELLAGEN_MCP_CLIENT", "");
     vi.stubEnv("TELLAGEN_MCP_PROFILE_ID", "");
+    vi.stubEnv("TELLAGEN_PLUGIN_VERSION", "");
   });
   afterEach(() => {
     fetchSpy.mockRestore();
@@ -113,6 +115,94 @@ describe("what Tellagen is told about the client", () => {
         session_id: session.api.session.sessionId,
       });
       expect(body.model).toBe("Example Model 5");
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("sends no plugin version when TELLAGEN_PLUGIN_VERSION is not set", async () => {
+    vi.stubEnv("TELLAGEN_PLUGIN_VERSION", "");
+    const session = await connected({ name: "claude-code", version: "2.1.0" });
+    try {
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ run: { id: "run-1" }, server_capabilities: [] }));
+      await session.mcp.callTool({ name: "tellagen_pick_up_investigation", arguments: { investigation_run_id: "run-1" } });
+      expect(sentBody(fetchSpy.mock.calls[0]!).client).not.toHaveProperty("plugin_version");
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("sends the plugin version from TELLAGEN_PLUGIN_VERSION at pickup, cleaned", async () => {
+    vi.stubEnv("TELLAGEN_PLUGIN_VERSION", " 0.12.1\n");
+    const session = await connected({ name: "claude-code", version: "2.1.0" });
+    try {
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ run: { id: "run-1" }, server_capabilities: [] }));
+      const result = await session.mcp.callTool({ name: "tellagen_pick_up_investigation", arguments: { investigation_run_id: "run-1" } });
+      expect(result.isError).toBeFalsy();
+      expect(sentBody(fetchSpy.mock.calls[0]!).client.plugin_version).toBe("0.12.1");
+      // Not a header: Tellagen reads it from the pickup body.
+      expect(Object.keys(sentHeaders(fetchSpy.mock.calls[0]!)).join(" ")).not.toMatch(/plugin/i);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("cleans the plugin version like the client version", () => {
+    expect(pluginVersion({ TELLAGEN_PLUGIN_VERSION: "1.2.3" })).toBe("1.2.3");
+    expect(pluginVersion({ TELLAGEN_PLUGIN_VERSION: "v".repeat(100) })).toBe("v".repeat(40));
+    expect(pluginVersion({ TELLAGEN_PLUGIN_VERSION: "1.0\r\nX-Evil: 1" })).toBe("1.0 X-Evil: 1");
+    expect(pluginVersion({})).toBe("");
+  });
+
+  it("sends the pickup again without the plugin version when Tellagen does not know that field", async () => {
+    vi.stubEnv("TELLAGEN_PLUGIN_VERSION", "0.12.1");
+    const session = await connected({ name: "claude-code", version: "2.1.0" });
+    try {
+      fetchSpy
+        .mockResolvedValueOnce(jsonResponse({ code: "unknown_field", message: "request body contains an unknown field", field: "client.plugin_version" }, 400))
+        .mockResolvedValueOnce(jsonResponse({ run: { id: "run-1" }, incident: { id: 42 } }));
+      const result = await session.mcp.callTool({ name: "tellagen_pick_up_investigation", arguments: { investigation_run_id: "run-1", model: "Example Model 5" } });
+      expect(result.isError).toBeFalsy();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const first = sentBody(fetchSpy.mock.calls[0]!);
+      const second = sentBody(fetchSpy.mock.calls[1]!);
+      const { plugin_version: _plugin, ...client } = first.client;
+      expect(second).toEqual({ ...first, client });
+      expect(pickupText(result).mcp_notice).toContain("client.plugin_version");
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("keeps the answer of the pickup without the plugin version when it is not an unknown field, and sends no third pickup", async () => {
+    vi.stubEnv("TELLAGEN_PLUGIN_VERSION", "0.12.1");
+    const session = await connected({ name: "claude-code", version: "2.1.0" });
+    try {
+      fetchSpy
+        .mockResolvedValueOnce(jsonResponse({ code: "unknown_field", message: "request body contains an unknown field", field: "client.plugin_version" }, 400))
+        .mockResolvedValueOnce(jsonResponse({ code: "run_has_active_client", message: "another client holds this run" }, 409));
+      const result = await session.mcp.callTool({ name: "tellagen_pick_up_investigation", arguments: { investigation_run_id: "run-1" } });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(pickupText(result)).toMatchObject({ code: "run_has_active_client" });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("falls back to the old pickup body when the pickup without the plugin version is refused too", async () => {
+    vi.stubEnv("TELLAGEN_PLUGIN_VERSION", "0.12.1");
+    const session = await connected({ name: "claude-code", version: "2.1.0" });
+    try {
+      const unknown = () => jsonResponse({ code: "unknown_field", message: "request body contains an unknown field", field: "model" }, 400);
+      fetchSpy
+        .mockResolvedValueOnce(unknown())
+        .mockResolvedValueOnce(unknown())
+        .mockResolvedValueOnce(jsonResponse({ run: { id: "run-1" }, incident: { id: 42 } }));
+      const result = await session.mcp.callTool({ name: "tellagen_pick_up_investigation", arguments: { investigation_run_id: "run-1", model: "Example Model 5" } });
+      expect(result.isError).toBeFalsy();
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(sentBody(fetchSpy.mock.calls[2]!).client).toEqual({ name: "claude", mcp_server_version: MCP_SERVER_VERSION });
+      expect(pickupText(result).mcp_notice).toContain("client.plugin_version, client.version");
     } finally {
       await session.close();
     }

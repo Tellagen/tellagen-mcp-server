@@ -12,7 +12,7 @@ import {
 import { withCauseLead } from "../cause-lead.js";
 import { codeSourceFound, withCodeLocations } from "../code-locations.js";
 import { rememberSourceBases, sourceBasesOf } from "../source-bases.js";
-import { legacyClientName, reportedClientName } from "../identity.js";
+import { legacyClientName, pluginVersion, reportedClientName } from "../identity.js";
 import { GUIDE_RESOURCES } from "../guide-resources.js";
 import {
   suggestionProblem,
@@ -38,6 +38,9 @@ import {
   stripResultChanges,
   stripResultDiffLines,
   stripResultFigureExtras,
+  stripResultFigureSeries,
+  supportsFigureSeries,
+  FIGURE_SERIES_CAPABILITY,
   stripResultPlainStatus,
   stripResultStatSparklines,
   stripResultFigureLimits,
@@ -516,11 +519,13 @@ export async function pickUpRun(
   const identity = session.identity;
   const path = `/api/v1/investigations/${encodeURIComponent(runId)}/pickup`;
   const capabilities = protocolCapabilities();
+  const plugin = pluginVersion();
   const body: Record<string, unknown> = {
     client: {
       name: reportedClientName(identity),
       ...(identity?.version ? { version: identity.version } : {}),
       mcp_server_version: MCP_SERVER_VERSION,
+      ...(plugin ? { plugin_version: plugin } : {}),
       ...(session.computer ? { computer: session.computer } : {}),
       ...(profileID ? { profile_id: profileID } : {}),
       session_id: session.sessionId,
@@ -553,6 +558,20 @@ export async function pickUpRun(
         throw err;
       }
     };
+    // A Tellagen that knows every pickup field but client.plugin_version: send
+    // the same pickup without it once. False when that is refused too.
+    const pickupWithoutPluginVersion = async (): Promise<boolean> => {
+      const { plugin_version: _plugin, ...rest } = body.client as Record<string, unknown>;
+      try {
+        data = await client.post(path, { ...body, client: rest }, { safeToRepeat: true });
+        notice = "This Tellagen does not accept client.plugin_version, so the plugin version was not sent. Update Tellagen to record it.";
+        return true;
+      } catch (second) {
+        // Another unknown field: the old body follows. Any other answer is the real one.
+        if (second instanceof TellagenAPIError && second.status === 400 && second.code === "unknown_field") return false;
+        throw second;
+      }
+    };
     if (err.code === "pickup_client_context_mismatch" && legacyName !== sentName) {
       // An earlier pickup froze the run for the old short name. Keep that
       // name so the run can go on.
@@ -567,9 +586,12 @@ export async function pickUpRun(
         () => client.post(path, withLegacyName, { safeToRepeat: true }),
         `The first pickup, with the client name ${sentName}, failed with a server error. It was sent again with the name ${legacyName}, which an older Tellagen accepts, so the run may show ${legacyName} as its client. Update Tellagen to record the real client.`,
       );
+    } else if (err.status === 400 && err.code === "unknown_field" && plugin && (await pickupWithoutPluginVersion())) {
+      // A Tellagen older than the plugin version took the pickup without it.
     } else if (err.status === 400 && err.code === "unknown_field") {
       // A Tellagen that refuses the newer pickup fields: send the old shape.
       const dropped = [
+        ...(plugin ? ["client.plugin_version"] : []),
         "client.version",
         "client.computer",
         "client.session_id",
@@ -958,6 +980,14 @@ export async function adaptResultSummary(
     ) {
       current = extras.summary;
       notices.push(unsupportedNotice(extras.removed, FIGURE_EXTRAS_CAPABILITY));
+    }
+    // Several series, threshold steps, annotations and a Grafana unit id go
+    // only to a backend that advertises figure_series_v1; an older one
+    // rejects them and drops the whole figure, so the trend keeps one series.
+    const trends = stripResultFigureSeries(current);
+    if (trends.removed.length > 0 && !(await supportsFigureSeries(client, runId))) {
+      current = trends.summary;
+      notices.push(unsupportedNotice(trends.removed, FIGURE_SERIES_CAPABILITY));
     }
     // The sparkline of a stats item goes only to a backend that advertises
     // stat_sparklines_v1; an older one rejects it and drops the whole figure.

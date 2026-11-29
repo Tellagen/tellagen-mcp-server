@@ -7,7 +7,9 @@
     "Put the few numbers a responder scans for in one stats block, each with a short label, a value, a caption that says what it is measured on, and a tone. Send at most four when you can: the first four are drawn as tiles in one row, the total first, and colour goes only on the exception. A block may hold up to eight figures, and the web draws the ones after the fourth as plain rows under the tiles. Give the block a title of at most 80 characters when the tiles need a name. A title and more than four figures are optional, and a client that picked up a run sends them only when server_capabilities lists figure_extras_v1. In the figure of a Diagnosis step, a source name such as a test runner summary belongs in a source chip (the step's evidence), not in a tile caption. A figure that comes from a range query may carry a spark: the values of that one series, oldest first, 4 to 60 numbers, with window_seconds set to the range of the query (60 to 2,592,000). Send a spark only when server_capabilities lists stat_sparklines_v1, only from a tool result (never from memory or an estimate), and leave it out for an instant query: a figure with no history has no sparkline.",
     "Use a compare block for a metric that has a value before, a value after and a threshold (an SLO or alert line). Give the unit, say which direction is better, and put one row per host, route or query. Never put a limit, a budget or a threshold in before: before is what the value was earlier. When each row has its own limit (a page length against its budget), give the row a limit and leave before out, so the row reads after against limit. A client that picked up a run sends limit only when server_capabilities lists figure_limits_v1.",
     "Use a trend block for a series over time. Send start and step_seconds together, reduce the range to at most 500 points, add at most three marks for the events that explain the shape, and fill source with the query that produced the series (kind, datasource, query, step, and artifact_id when you have it).",
+    "A trend may draw several series, as a Grafana time series panel does, when server_capabilities lists figure_series_v1: send series as 1 to 8 objects, each with a name (the legend name, unique), the labels of the result it came from and its values, all series with the same number of points on the shared start and step_seconds. Copy names and labels from the tool result, never invent a series, and leave min, max, mean and last out: Tellagen works them out. With the same capability, give unit as a Grafana unit id (percent, percentunit, bytes, decbytes, s, ms, reqps or short) when the datasource has one, threshold steps as thresholds (lowest first, tone warning or critical, in place of threshold), and up to 10 annotations for the alert's firing span, a deploy or a timeline event inside the range (at, an end for a range, text, source). Keep the block under 40960 bytes: send fewer series or fewer points. A client without the capability sends one list of numbers, as before.",
     "Use a table block for a ranked list (top queries, failing routes), a checks block for a recovery checklist with a result per check, and a changes block for a value that moved from one thing to another.",
+    "A stats item and a table may carry numbers, as Grafana's stat and table panels do, when server_capabilities lists figure_values_v1. Give a stats item number (from the tool result), unit (a Grafana unit id when the datasource has one) and thresholds (lowest first, tone warning or critical), and keep value as the same figure in text: value must say the digits of number (88.2% for 88.2 percent, 1.5 KiB or 1,536 bytes for 1536 bytes), or Tellagen refuses the figure. Give a table one column per label with kind label, the value columns with kind number and their unit, number cells as numbers (an empty string for no value), and a tone on a cell as {value, tone} only for the exception. Sort the rows by the value that matters. A client without the capability sends text, as before.",
     "Use a range_overlap block when the cause is two ranges meeting (layout offsets, a maintenance window against an error spike, memory or port ranges): two to four rows with a from and a to, in one unit. Tellagen computes the overlap and zooms to it; send min and max for the whole range, and a window only to choose the zoom yourself.",
     "Use a histogram block when an average hides a slow tail: bucket edges (3 to 61, increasing) and one count per bucket for before and for after, plus the threshold (an SLO). Tellagen computes p50, p95, p99 and the share over the threshold from the buckets, so send counts, never percentiles.",
     "Use a run_history block for CI builds, scheduled jobs, canaries or deploys: runs oldest first, each with a ref, a result (success, failure, cancelled, pending) and the failing job, repo as owner/name so each run links to its page, marks for the change that introduced and the one that fixed it (between two neighbouring run refs, change_ref regression or fix), and an optional span with a label such as E2E Tests failed. If the history has more than 30 runs, send the 30 that matter (the runs around the break and the fix) and set runs_not_shown to how many you left out, so the strip can say so. A client that picked up a run sends runs_not_shown only when server_capabilities lists figure_extras_v1.",
@@ -109,7 +111,10 @@
                   },
                   "window_seconds": {"type": "integer", "minimum": 60, "maximum": 2592000, "description": "The time the values span, from the first to the last, in seconds: the range of the query. Send a whole number, or leave the key out when you do not know the range. Do not send null: the validator reads a null as an absent key, as it does for every optional field of a block, but null is not part of this contract."}
                 }
-              }
+              },
+              "number": {"$ref": "#/$defs/number", "description": "The figure as a number, from a tool result. Tellagen writes it in unit and colours it by thresholds; the steps alone decide the colour, and a number under every step is drawn plain. value stays the text every surface that cannot draw shows and must say the same figure. Needs figure_values_v1."},
+              "unit": {"type": "string", "maxLength": 12, "description": "The unit of number: free text, or a Grafana unit id. Needs number and figure_values_v1."},
+              "thresholds": {"$ref": "#/$defs/threshold_steps", "description": "The steps number is coloured by, lowest first. Needs number and figure_values_v1."}
             }
           }
         }
@@ -166,8 +171,55 @@
         }
       }
     },
+    "threshold_steps": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "tone"],
+        "properties": {
+          "from": {"$ref": "#/$defs/number", "description": "Above the from of the step before."},
+          "tone": {"enum": ["warning", "critical"]}
+        }
+      }
+    },
+    "table_cell": {
+      "oneOf": [
+        {"type": "string", "maxLength": 64},
+        {"$ref": "#/$defs/number"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A cell with a tone. Needs figure_values_v1.",
+          "properties": {
+            "value": {"oneOf": [{"type": "string", "maxLength": 64}, {"$ref": "#/$defs/number"}]},
+            "tone": {"enum": ["good", "warn", "bad", "neutral"]}
+          }
+        }
+      ]
+    },
+    "trend_points": {"type": "array", "minItems": 2, "maxItems": 500, "items": {"$ref": "#/$defs/number"}},
+    "trend_series": {
+      "type": "object",
+      "description": "One series of a trend (figure_series_v1). The whole trend block is at most 40960 bytes.",
+      "additionalProperties": false,
+      "required": ["name", "values"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "The name the legend shows; every series of a trend has its own."},
+        "labels": {
+          "type": "object",
+          "description": "The labels of the query result the series came from, copied from the result.",
+          "maxProperties": 10,
+          "propertyNames": {"minLength": 1, "maxLength": 64},
+          "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 160}
+        },
+        "values": {"$ref": "#/$defs/trend_points", "description": "As many values as the first series."}
+      }
+    },
     "trend": {
       "type": "object",
+      "x-maxBytes": 40960,
       "additionalProperties": false,
       "required": ["type", "series"],
       "dependentRequired": {"start": ["step_seconds"], "step_seconds": ["start"]},
@@ -178,12 +230,53 @@
         "postmortem": {"$ref": "#/$defs/postmortem"},
         "example": {"$ref": "#/$defs/example"},
         "title": {"type": "string", "maxLength": 80},
-        "unit": {"type": "string", "maxLength": 12},
-        "series": {"type": "array", "minItems": 2, "maxItems": 500, "items": {"$ref": "#/$defs/number"}},
+        "unit": {
+          "type": "string",
+          "maxLength": 12,
+          "description": "Free text, or a Grafana unit id that Tellagen reads as that unit. A unit id needs figure_series_v1.",
+          "x-grafana-units": ["percent", "percentunit", "bytes", "decbytes", "s", "ms", "reqps", "short"]
+        },
+        "series": {
+          "description": "A list of 2 to 500 numbers is one unnamed series. With figure_series_v1, a list of 1 to 8 series objects, each with a name, its labels and as many values as the first. Never send min, max, mean or last: Tellagen works them out from the values.",
+          "oneOf": [
+            {"$ref": "#/$defs/trend_points"},
+            {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/trend_series"}}
+          ]
+        },
         "start": {"type": "string", "format": "date-time"},
         "step_seconds": {"type": "integer", "minimum": 1, "maximum": 86400},
         "max": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000000000},
         "threshold": {"$ref": "#/$defs/threshold"},
+        "thresholds": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "Threshold steps, lowest first: from each from value up, the tone holds. Not together with threshold. Needs figure_series_v1.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "tone"],
+            "properties": {
+              "from": {"$ref": "#/$defs/number", "description": "Above the from of the step before."},
+              "tone": {"enum": ["warning", "critical"]}
+            }
+          }
+        },
+        "annotations": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Events on the time axis: a moment, or a range with end. They need start and step_seconds, and at and end lie between the first and the last point. Needs figure_series_v1.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at", "text", "source"],
+            "properties": {
+              "at": {"type": "string", "format": "date-time"},
+              "end": {"type": "string", "format": "date-time", "description": "After at."},
+              "text": {"type": "string", "minLength": 1, "maxLength": 80},
+              "source": {"enum": ["alert", "github", "timeline", "grafana", "other"]}
+            }
+          }
+        },
         "marks": {
           "type": "array",
           "maxItems": 3,
@@ -232,7 +325,11 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["label"],
-            "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 80}}
+            "properties": {
+              "label": {"type": "string", "minLength": 1, "maxLength": 80},
+              "kind": {"enum": ["label", "number"], "description": "label: a label value of a query result, drawn in monospace. number: numbers, right aligned and sortable. Leave it out for text. Needs figure_values_v1."},
+              "unit": {"type": "string", "maxLength": 12, "description": "The unit of a number column: free text, or a Grafana unit id. Needs kind number and figure_values_v1."}
+            }
           }
         },
         "rows": {
@@ -246,8 +343,8 @@
             "properties": {
               "cells": {
                 "type": "array",
-                "description": "Exactly one text per column; a cell may be an empty string.",
-                "items": {"type": "string", "maxLength": 64}
+                "description": "Exactly one cell per column; a cell may be an empty string. With figure_values_v1 a cell of a number column is a number (or an empty string for no value), and any cell may be {value, tone}.",
+                "items": {"$ref": "#/$defs/table_cell"}
               }
             }
           }

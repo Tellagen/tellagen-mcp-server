@@ -1,6 +1,6 @@
 {
-  "contract_version": "2026-11-28.1",
-  "bundle_sha256": "4b938bd6d67acd3ef75a1056baa23f21345c19e31fa55493e67ef48db8e422a3",
+  "contract_version": "2026-11-28.2",
+  "bundle_sha256": "a32ace7337bf4c0d038d1e39bf06a2833f18000b70bd58de55faf89aa8239410",
   "bundle_digest_algorithm": "sha256(sorted(path + NUL + file_sha256 + LF))",
   "files": [
     {
@@ -25,8 +25,8 @@
     },
     {
       "path": "v2/client-protocol.json",
-      "sha256": "2fb9e84cd7cab11148a97244e30f9d09b49556dcb75ffb01ced49f03a2117ba5",
-      "bytes": 42207
+      "sha256": "168a86d374d399042e3646d6672fd7fe0a1ef2e068bb239d692ff302272b9d02",
+      "bytes": 42978
     },
     {
       "path": "v2/client-writes.guidance.json",
@@ -65,8 +65,8 @@
     },
     {
       "path": "v2/fixtures/timeline-event-blocks-rejected.json",
-      "sha256": "e6f32bf48fbbd1e77eceee01ba68739a55845686c4c519a2686c2dc0ac730927",
-      "bytes": 7129
+      "sha256": "79c12bdd8abdba7e22eb3484998acf5a5f3f8351a5e27cac4dcb3235009dfec4",
+      "bytes": 8730
     },
     {
       "path": "v2/fixtures/timeline-event-with-blocks.json",
@@ -100,8 +100,8 @@
     },
     {
       "path": "v2/timeline-event-blocks.schema.json",
-      "sha256": "a11b472d94ae020e45b7336bd71cfec41646fce14a2ae94c8a55c07d936a80b2",
-      "bytes": 33133
+      "sha256": "c313e0130430e3d8f34e0078abded5c04913dd7694916f7e958199b3cb5b332e",
+      "bytes": 40086
     }
   ]
 }

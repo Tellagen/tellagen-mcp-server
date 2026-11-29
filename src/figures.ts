@@ -25,6 +25,44 @@ import {
 } from "./log-lines.js";
 import { redactLogText } from "./redact.js";
 import { windowEnd, type RunWindow } from "./run-window.js";
+import {
+  alignedSeries,
+  ANNOTATION_SOURCES,
+  bucketValues,
+  cutChars,
+  FIGURE_SERIES_CAPABILITY,
+  fillGaps,
+  hasNamedSeries,
+  isGrafanaUnit,
+  isoTime,
+  legendNames,
+  MAX_TREND_ANNOTATION_TEXT,
+  MAX_TREND_ANNOTATIONS,
+  MAX_TREND_BYTES,
+  MAX_TREND_BYTES_SENT,
+  storedJsonBytes,
+  TREND_BYTES_MARGIN,
+  MAX_TREND_LABEL_KEY,
+  MAX_TREND_LABEL_VALUE,
+  MAX_TREND_SERIES,
+  MAX_TREND_SERIES_LABELS,
+  MAX_TREND_SERIES_NAME,
+  MAX_TREND_THRESHOLDS,
+  peakOf,
+  prometheusResultList,
+  readPrometheus,
+  seriesLabels,
+  THRESHOLD_TONES,
+  toSeconds,
+  toValue,
+  trendPointCount,
+  usesFigureSeries,
+  withoutFigureSeriesInBlock,
+  withUnitAsText,
+  type RawSample,
+} from "./trend-series.js";
+
+export { FIGURE_SERIES_CAPABILITY, MAX_TREND_BYTES, usesFigureSeries, withoutFigureSeriesInBlock };
 
 /**
  * Figures are the typed widgets Tellagen draws in the Diagnosis tab, on the
@@ -77,9 +115,17 @@ export const MAX_STEP_FIGURE_BYTES = 16 * 1024;
  */
 export const MAX_LOG_LINES_STEP_FIGURE_BYTES = 48 * 1024;
 
+/** The most JSON a step figure may take on a Tellagen that lists figure_series_v1. */
+export const MAX_SERIES_STEP_FIGURE_BYTES = 48 * 1024;
+
 /** The most JSON a step figure of this type may take. */
-export function maxStepFigureBytes(type: unknown): number {
-  return type === "log_lines" ? MAX_LOG_LINES_STEP_FIGURE_BYTES : MAX_STEP_FIGURE_BYTES;
+export function maxStepFigureBytes(type: unknown, block?: unknown): number {
+  if (type === "log_lines") return MAX_LOG_LINES_STEP_FIGURE_BYTES;
+  // A Tellagen that lists figure_series_v1 holds a trend of several series to its own size.
+  // A trend of several series goes only to a Tellagen that takes a step figure
+  // of 48 KB. The trend rule holds it to the trend limit, measured as Tellagen does.
+  if (type === "trend" && usesFigureSeries(block)) return MAX_SERIES_STEP_FIGURE_BYTES;
+  return MAX_STEP_FIGURE_BYTES;
 }
 
 export type FigurePlacement = "step_figure" | "timeline_block";
@@ -210,12 +256,90 @@ const trendSourceSchema = z
   })
   .strict();
 
+const trendPoints = z.array(number).min(2).max(MAX_TREND_POINTS);
+
+/** The labels of a series, as the API checks them. */
+const seriesLabelsSchema = z.record(z.string(), z.unknown()).superRefine((labels, ctx) => {
+  const keys = Object.keys(labels);
+  if (keys.length > MAX_TREND_SERIES_LABELS) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `at most ${MAX_TREND_SERIES_LABELS} labels (got ${keys.length})` });
+    return;
+  }
+  const seen = new Set<string>();
+  for (const key of keys) {
+    const name = key.trim();
+    const add = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message });
+    if (name === "" || BLOCK_UNSAFE.test(name)) add("is not a usable label name");
+    else if (charCount(name) > MAX_TREND_LABEL_KEY) add(`label name is at most ${MAX_TREND_LABEL_KEY} characters`);
+    else if (seen.has(name)) add("is the same label name as another once trimmed");
+    else {
+      seen.add(name);
+      const value = labels[key];
+      if (typeof value !== "string") add("must be text");
+      else if (value.trim() === "") add("is required");
+      else if (BLOCK_UNSAFE.test(value.trim())) add("must not contain control characters");
+      else if (charCount(value.trim()) > MAX_TREND_LABEL_VALUE) add(`at most ${MAX_TREND_LABEL_VALUE} characters (got ${charCount(value.trim())})`);
+    }
+  }
+});
+
+/** One named series of a figure_series_v1 trend. */
+const namedSeriesSchema = z
+  .object({
+    name: blockText(MAX_TREND_SERIES_NAME, true).describe("The name the legend shows. Every series has its own."),
+    labels: seriesLabelsSchema.optional().describe("The labels of the query result, copied from it (at most 10)"),
+    values: trendPoints.describe("As many values as the first series"),
+  })
+  .strict();
+
+/**
+ * The series of a trend: a list of 2 to 500 numbers (one unnamed series), or,
+ * for a Tellagen that lists figure_series_v1, 1 to 8 named series objects.
+ * The first element decides which.
+ */
+export const trendSeriesField = z
+  .array(z.unknown())
+  .superRefine((list, ctx) => {
+    const schema = hasNamedSeries(list) ? z.array(namedSeriesSchema).min(1).max(MAX_TREND_SERIES) : trendPoints;
+    const parsed = schema.safeParse(list);
+    if (parsed.success) return;
+    for (const issue of parsed.error.issues) ctx.addIssue({ code: z.ZodIssueCode.custom, path: issue.path, message: issue.message });
+  })
+  .describe(
+    "A list of 2 to 500 numbers is one series. With figure_series_v1, a list of 1 to 8 objects {name, labels, values}, each with as many values as the first.",
+  );
+
+/** Threshold steps, lowest first (figure_series_v1). */
+export const thresholdStepsSchema = z
+  .array(z.object({ from: number.describe("From this value up the tone holds"), tone: z.enum(THRESHOLD_TONES) }).strict())
+  .max(MAX_TREND_THRESHOLDS)
+  .describe("Grafana threshold steps without the base step, lowest first, each from above the one before. Not together with threshold. Needs figure_series_v1.");
+
+const annotationTime = z.string().datetime({ offset: true });
+
+/** Annotations on the time axis of a trend (figure_series_v1). */
+export const trendAnnotationsSchema = z
+  .array(
+    z
+      .object({
+        at: annotationTime,
+        end: annotationTime.optional().describe("After at, for a range"),
+        text: blockText(MAX_TREND_ANNOTATION_TEXT, true),
+        source: z.enum(ANNOTATION_SOURCES),
+      })
+      .strict(),
+  )
+  .max(MAX_TREND_ANNOTATIONS)
+  .describe("Events on the time axis, inside the range of the figure. Need start and step_seconds. Needs figure_series_v1.");
+
 const trendBase = z
   .object({
     type: z.literal("trend"),
     title: z.string().max(80).optional(),
     unit: z.string().max(12).optional(),
-    series: z.array(number).min(2).max(MAX_TREND_POINTS),
+    series: trendSeriesField,
+    thresholds: thresholdStepsSchema.optional(),
+    annotations: trendAnnotationsSchema.optional(),
     start: z.string().datetime().optional().describe("Time of the first value. Send with step_seconds."),
     step_seconds: z.number().int().min(1).max(86400).optional().describe("Seconds between values. Send with start."),
     max: positive.optional(),
@@ -625,6 +749,67 @@ function diffRuleIssues(hunks: DiffLine[][]): FigureRuleIssue[] {
   return issues;
 }
 
+const trendTime = (seconds: number): string => isoTime(seconds);
+
+/**
+ * The rules of a trend that span fields, with the messages the API uses: one
+ * name for each series and as many values as the first, threshold steps that
+ * rise and are not sent with threshold, annotations inside the time axis, and
+ * the size of the block.
+ */
+function trendRuleIssues(block: Record<string, unknown>): FigureRuleIssue[] {
+  const issues: FigureRuleIssue[] = [];
+  const add = (path: Array<string | number>, message: string) => issues.push({ path, message });
+  if (hasNamedSeries(block.series)) {
+    const series = block.series as Array<{ name: string; values: unknown[] }>;
+    const names = new Map<string, number>();
+    const points = series[0]!.values.length;
+    series.forEach((entry, i) => {
+      const name = entry.name.trim();
+      const first = names.get(name);
+      if (first !== undefined) add(["series", i, "name"], `is the name of series[${first}]; every series needs its own name`);
+      else names.set(name, i);
+      if (i > 0 && entry.values.length !== points) add(["series", i, "values"], `needs ${points} points like series[0] (got ${entry.values.length})`);
+    });
+  }
+  const steps = block.thresholds as Array<{ from: number }> | undefined;
+  if (steps && steps.length > 0 && block.threshold !== undefined) {
+    add(["thresholds"], "cannot be combined with threshold; send one of them");
+  }
+  steps?.forEach((step, i) => {
+    if (i > 0 && step.from <= steps[i - 1]!.from) add(["thresholds", i, "from"], `must be above the step before (${steps[i - 1]!.from})`);
+  });
+  const annotations = block.annotations as Array<{ at: string; end?: string }> | undefined;
+  if (annotations && annotations.length > 0) {
+    const start = typeof block.start === "string" ? Date.parse(block.start) / 1000 : NaN;
+    const step = typeof block.step_seconds === "number" ? block.step_seconds : NaN;
+    if (!Number.isFinite(start) || !Number.isFinite(step)) {
+      add(["annotations"], "need start and step_seconds, so each annotation has a place on the time axis");
+    } else {
+      const to = start + (trendPointCount(block) - 1) * step;
+      const outside = `must be inside the figure's range (${trendTime(start)} to ${trendTime(to)})`;
+      annotations.forEach((annotation, i) => {
+        const at = Date.parse(annotation.at) / 1000;
+        if (at < start || at > to) add(["annotations", i, "at"], outside);
+        if (annotation.end !== undefined) {
+          const end = Date.parse(annotation.end) / 1000;
+          if (end <= at) add(["annotations", i, "end"], "must be after at");
+          else if (end < start || end > to) add(["annotations", i, "end"], outside);
+        }
+      });
+    }
+  }
+  // Measured as Tellagen measures the stored block, with a margin left free.
+  const bytes = storedJsonBytes(block);
+  if (bytes > MAX_TREND_BYTES_SENT) {
+    add(
+      [],
+      `is too large (${bytes} bytes as Tellagen counts them; a trend is at most ${MAX_TREND_BYTES} bytes, and ${TREND_BYTES_MARGIN} of them are kept free: send fewer series or fewer points)`,
+    );
+  }
+  return issues;
+}
+
 /**
  * The rules of range_overlap, histogram, run_history and diff that span
  * fields, with the messages the API uses. The block has passed its schema.
@@ -632,6 +817,8 @@ function diffRuleIssues(hunks: DiffLine[][]): FigureRuleIssue[] {
 export function figureRuleIssues(block: { type: string } & Record<string, unknown>): FigureRuleIssue[] {
   const issues: FigureRuleIssue[] = [];
   const add = (path: Array<string | number>, message: string) => issues.push({ path, message });
+
+  if (block.type === "trend") issues.push(...trendRuleIssues(block));
 
   if (block.type === "range_overlap") {
     const b = block as unknown as z.infer<typeof rangeOverlapBase>;
@@ -798,18 +985,66 @@ const statsInput = statsBase.extend({
     .describe(STATS_ITEMS_NOTE),
 });
 
+const promTime = z.union([z.string(), z.number()]);
+const promValue = z.union([z.string(), z.number(), z.null()]);
+
+/** One series of a Prometheus range result. */
+const prometheusSeries = z
+  .object({
+    metric: z.record(z.string(), z.unknown()).optional(),
+    values: z
+      .array(z.union([z.tuple([promTime, promValue]), samplePoint]))
+      .min(1)
+      .max(5000),
+  })
+  .passthrough();
+
+const prometheusInput = z.preprocess(prometheusResultList, z.array(prometheusSeries).min(1).max(200));
+
 /** A trend with the extra inputs the builder understands. */
 const trendInput = z
   .object({
     type: z.literal("trend"),
     title: z.string().max(80).optional(),
-    unit: z.string().max(12).optional(),
-    series: z
-      .array(number)
-      .min(2)
-      .max(MAX_TREND_POINTS)
+    unit: z
+      .string()
+      .max(12)
       .optional()
-      .describe("Values already on an even grid. Send with start and step_seconds. Or send points instead."),
+      .describe(
+        "Free text such as ms, or a Grafana unit id (percent, percentunit, bytes, decbytes, s, ms, reqps, short). A Tellagen without figure_series_v1 gets an id as text (percentunit as %, with the values times 100).",
+      ),
+    series: trendSeriesField
+      .optional()
+      .describe(
+        "Values already on an even grid: a list of numbers, or with figure_series_v1 a list of {name, labels, values}. Send with start and step_seconds. Or send points or prometheus instead.",
+      ),
+    prometheus: prometheusInput
+      .optional()
+      .describe(
+        "A Prometheus range result as the query returned it: the result list [{metric, values: [[time, \"value\"], ...]}], or {result} or {data: {result}}. Every series goes on one even grid. With figure_series_v1 the builder keeps up to 8 series, the highest peak first, each named by legend and with the labels of the result. Without it, only the series with the highest peak.",
+      ),
+    legend: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("A Grafana legend template for prometheus, for example {{pod}} or {{route}} {{code}}. Default: {{host}}, else {{instance}}, else the label set."),
+    thresholds: thresholdStepsSchema.optional(),
+    annotations: z
+      .array(
+        z
+          .object({
+            at: z.union([z.string(), z.number()]).describe("ISO time, or Unix time in seconds or milliseconds"),
+            end: z.union([z.string(), z.number()]).optional().describe("The end of a range, after at"),
+            text: blockText(MAX_TREND_ANNOTATION_TEXT, true),
+            source: z.enum(ANNOTATION_SOURCES).optional().describe("Where the time came from. Default other."),
+          })
+          .strict(),
+      )
+      .max(30)
+      .optional()
+      .describe(
+        "Events by time from a tool result: an alert firing span, a deploy, a merged pull request. At most 10 inside the range. A range is cut to the figure. Needs figure_series_v1; otherwise they become marks (at most three).",
+      ),
     start: z.string().datetime().optional(),
     step_seconds: z.number().int().min(1).max(86400).optional(),
     points: z
@@ -1121,9 +1356,10 @@ export function validateBlock(block: unknown): string[] {
     if ((b.start === undefined) !== (b.step_seconds === undefined)) {
       issues.push("start: send start and step_seconds together, or neither");
     }
+    const points = trendPointCount(b);
     for (const [k, m] of (b.marks ?? []).entries()) {
-      if (m.i >= b.series.length) {
-        issues.push(`marks.${k}.i: ${m.i} is past the end of series, which has ${b.series.length} values`);
+      if (m.i >= points) {
+        issues.push(`marks.${k}.i: ${m.i} is past the end of series, which has ${points} values`);
       }
     }
   }
@@ -1142,29 +1378,10 @@ export function validateBlock(block: unknown): string[] {
     }
   }
   for (const issue of figureRuleIssues(b)) {
-    issues.push(`${issue.path.join(".")}: ${issue.message}`);
+    issues.push(`${issue.path.length > 0 ? issue.path.join(".") : "figure"}: ${issue.message}`);
   }
   return issues;
 }
-
-const toSeconds = (t: string | number): number | null => {
-  if (typeof t === "number") {
-    if (!Number.isFinite(t)) return null;
-    return t >= 1e11 ? t / 1000 : t;
-  }
-  const trimmed = t.trim();
-  if (/^\d+(\.\d+)?$/.test(trimmed)) return toSeconds(Number(trimmed));
-  const ms = Date.parse(trimmed);
-  return Number.isNaN(ms) ? null : ms / 1000;
-};
-
-const toValue = (v: number | string | null): number | null => {
-  if (v === null) return null;
-  // Number("") is 0: a blank string is a sample with no value, not a zero.
-  if (typeof v === "string" && v.trim() === "") return null;
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) ? n : null;
-};
 
 const roundSig = (v: number, digits: number): number => Number(v.toPrecision(digits));
 
@@ -1176,124 +1393,245 @@ const median = (xs: number[]): number => {
 
 type TrendInput = z.infer<typeof trendInput>;
 
-function buildTrend(input: TrendInput): { block: Record<string, unknown>; notes: string[] } | { issues: string[] } {
+type Built = { block: Record<string, unknown>; notes: string[] } | { issues: string[] };
+
+type Reduce = "mean" | "max" | "min" | "last";
+
+/** The even grid of the samples of one series: its first time, the step and the number of steps. */
+type Grid = { t0: number; step: number; count: number };
+
+function gridOf(raw: RawSample[], stepSeconds: number | undefined, maxPoints: number | undefined): Grid | { issue: string } {
+  const t0 = Math.floor(raw[0]!.t);
+  const span = raw[raw.length - 1]!.t - t0;
+  if (span <= 0) return { issue: "the samples all share one time" };
+  const limit = Math.min(MAX_TREND_POINTS, maxPoints ?? 240);
+  const spacing = Math.max(1, Math.round(median(raw.slice(1).map((p, i) => p.t - raw[i]!.t).filter((d) => d > 0))));
+  const step = Math.max(stepSeconds ?? spacing, Math.ceil(span / (limit - 1)));
+  if (step > 86400) return { issue: `the range is too long for ${limit} points at one day or less per step. Send a shorter range.` };
+  return { t0, step, count: Math.floor(span / step) + 1 };
+}
+
+/** The first series on its grid, with the notes about skipped samples and filled steps. */
+function gridValues(raw: RawSample[], grid: Grid, combine: Reduce, digits: number, notes: string[], what = ""): number[] {
+  const values = bucketValues(raw, grid.t0, grid.step, grid.count, combine, true);
+  const filled = fillGaps(values);
+  if (filled > 0) {
+    notes.push(`${filled} empty step${filled === 1 ? "" : "s"}${what} were filled with a straight line between neighbours. Say so in the step if it matters.`);
+    if (filled / grid.count > 0.2) notes.push("More than a fifth of the steps were filled. Check the query range and step before you rely on this chart.");
+  }
+  if (raw.length !== grid.count) {
+    notes.push(`${raw.length} samples${what} became ${grid.count} points at ${grid.step} s, combined with ${combine}.`);
+  }
+  return (values as number[]).map((v) => roundSig(v, digits));
+}
+
+/**
+ * The series of a Prometheus range result on one grid: the first series is the
+ * one with the highest peak and sets the grid; up to seven more follow by
+ * peak, each only when it has values over the whole grid. Names come from the
+ * legend template and the labels of the result.
+ */
+function prometheusSeriesOf(
+  input: TrendInput,
+  digits: number,
+  notes: string[],
+): { series: Array<{ name: string; labels?: Record<string, string>; values: number[] }>; grid: Grid } | { issues: string[] } {
+  const read = readPrometheus(input.prometheus as Parameters<typeof readPrometheus>[0]);
+  const skipped = read.reduce((sum, s) => sum + s.skipped, 0);
+  if (skipped > 0) notes.push(`${skipped} sample${skipped === 1 ? "" : "s"} had no usable time or value and were skipped.`);
+  const usable = read
+    .filter((s) => s.samples.length >= 2 && s.samples[s.samples.length - 1]!.t > s.samples[0]!.t)
+    .map((s) => ({ ...s, peak: peakOf(s.samples.map((p) => p.v)) }));
+  const unusable = read.length - usable.length;
+  if (unusable > 0) notes.push(`${unusable} series had fewer than two samples at different times and were left out.`);
+  if (usable.length === 0) return { issues: ["prometheus: no series has two samples with a time and a value"] };
+  usable.sort((a, b) => b.peak - a.peak);
+
+  const combine = input.reduce ?? "mean";
+  const grid = gridOf(usable[0]!.samples, input.step_seconds, input.max_points);
+  if ("issue" in grid) return { issues: [`prometheus: ${grid.issue}`] };
+  const kept: Array<{ labels: Record<string, unknown> | undefined; values: number[] }> = [
+    { labels: usable[0]!.labels, values: gridValues(usable[0]!.samples, grid, combine, digits, notes, " of the first series") },
+  ];
+  const passedOver: string[] = [];
+  for (const candidate of usable.slice(1)) {
+    if (kept.length === MAX_TREND_SERIES) break;
+    const aligned = alignedSeries(candidate.samples, grid.t0, grid.step, grid.count, combine);
+    if ("why" in aligned) {
+      passedOver.push(aligned.why);
+      continue;
+    }
+    kept.push({ labels: candidate.labels, values: aligned.values.map((v) => roundSig(v, digits)) });
+  }
+  if (passedOver.length > 0) {
+    notes.push(`${passedOver.length} series were left out because each ${[...new Set(passedOver)].join(" or ")}. Build a figure of its own for one that matters.`);
+  }
+  const tooMany = usable.length - kept.length - passedOver.length;
+  if (tooMany > 0) notes.push(`A trend holds ${MAX_TREND_SERIES} series: the ${tooMany} with the lowest peaks were left out.`);
+
+  let labelsChanged = false;
+  const labels = kept.map((s) => {
+    const result = seriesLabels(s.labels);
+    labelsChanged ||= result.changed;
+    return result.labels;
+  });
+  if (labelsChanged) {
+    notes.push(`Labels were kept as Tellagen takes them: on one line, at most ${MAX_TREND_SERIES_LABELS} a series by name, a value cut to ${MAX_TREND_LABEL_VALUE} characters.`);
+  }
+  const names = legendNames(labels, input.legend);
+  const series = kept.map((s, i) => ({
+    name: names[i]!,
+    ...(Object.keys(labels[i]!).length > 0 ? { labels: labels[i] } : {}),
+    values: s.values,
+  }));
+  return { series, grid };
+}
+
+/** Events by time placed as marks at the step nearest to each. */
+function marksOfEvents(
+  events: NonNullable<TrendInput["events"]>,
+  grid: Grid,
+  notes: string[],
+): Array<{ i: number; label: string }> | { issues: string[] } {
+  const placed: Array<{ i: number; label: string }> = [];
+  for (const e of events) {
+    const at = toSeconds(e.at);
+    const i = at === null ? -1 : Math.round((at - grid.t0) / grid.step);
+    if (i < 0 || i >= grid.count) {
+      notes.push(`The event "${e.label}" falls outside the range and was left out.`);
+      continue;
+    }
+    placed.push({ i, label: e.label });
+  }
+  if (placed.length > 3) {
+    return { issues: [`events: ${placed.length} events fall inside the range, and a trend carries at most three marks. Keep the ones that explain the shape.`] };
+  }
+  return placed.sort((a, b) => a.i - b.i);
+}
+
+/** Annotations by time, cut to the range of the figure; the ones outside it are left out. */
+function annotationsOf(
+  annotations: NonNullable<TrendInput["annotations"]>,
+  grid: Grid,
+  notes: string[],
+): Array<Record<string, unknown>> | { issues: string[] } {
+  const from = grid.t0;
+  const to = grid.t0 + (grid.count - 1) * grid.step;
+  const out: Array<{ at: number; end?: number; text: string; source: string }> = [];
+  const issues: string[] = [];
+  annotations.forEach((annotation, i) => {
+    const at = toSeconds(annotation.at);
+    const end = annotation.end === undefined ? undefined : toSeconds(annotation.end);
+    if (at === null) return issues.push(`annotations.${i}.at: is not a time`);
+    if (end === null) return issues.push(`annotations.${i}.end: is not a time`);
+    if (end !== undefined && end <= at) return issues.push(`annotations.${i}.end: must be after at`);
+    const text = annotation.text.trim();
+    if ((end ?? at) < from || at > to) {
+      notes.push(`The annotation "${text}" falls outside the range and was left out.`);
+      return;
+    }
+    const start = Math.max(at, from);
+    let stop = end === undefined ? undefined : Math.min(end, to);
+    if (start !== at || stop !== end) notes.push(`The annotation "${text}" was cut to the range of the figure.`);
+    if (stop !== undefined && stop <= start) stop = undefined;
+    out.push({ at: start, ...(stop !== undefined ? { end: stop } : {}), text, source: annotation.source ?? "other" });
+  });
+  if (issues.length > 0) return { issues };
+  if (out.length > MAX_TREND_ANNOTATIONS) {
+    return { issues: [`annotations: ${out.length} annotations fall inside the range, and a trend carries at most ${MAX_TREND_ANNOTATIONS}. Keep the ones that explain the shape.`] };
+  }
+  return out
+    .sort((a, b) => a.at - b.at)
+    .map((a) => ({ at: isoTime(a.at), ...(a.end !== undefined ? { end: isoTime(a.end) } : {}), text: a.text, source: a.source }));
+}
+
+function buildTrend(input: TrendInput): Built {
   const notes: string[] = [];
   const digits = input.precision ?? 4;
-  const { points, events, series, start, step_seconds, marks, max_points, reduce, precision, ...rest } = input;
+  const { points, events, series, start, step_seconds, marks, max_points, reduce, precision, prometheus, legend, annotations, ...rest } = input;
   void precision;
-  void max_points;
-  void reduce;
+  void legend;
 
-  if (points && series) {
-    return { issues: ["points: send points or series, not both"] };
+  const given = [points && "points", series && "series", prometheus && "prometheus"].filter(Boolean);
+  if (given.length > 1) {
+    return { issues: [`${given[0]}: send ${given.join(" or ")}, not both`] };
   }
-  if (!points && !series) {
-    return { issues: ["points: send points (raw samples with times) or series (values on an even grid)"] };
+  if (given.length === 0) {
+    return { issues: ["points: send points (raw samples with times), prometheus (a range result) or series (values on an even grid)"] };
   }
+  let block: Record<string, unknown>;
+  let grid: Grid | undefined;
   if (series) {
     if (events && events.length > 0) {
       return { issues: ["events: events need points to place them in time. With series, send marks by index."] };
     }
-    const block: Record<string, unknown> = {
+    const named = hasNamedSeries(series);
+    const values = named
+      ? (series as Array<{ name: string; labels?: Record<string, string>; values: number[] }>).map((s) => ({ ...s, name: s.name.trim(), values: s.values.map((v) => roundSig(v, digits)) }))
+      : (series as number[]).map((v) => roundSig(v, digits));
+    block = {
       ...rest,
-      series: series.map((v) => roundSig(v, digits)),
+      series: values,
       ...(start !== undefined ? { start } : {}),
       ...(step_seconds !== undefined ? { step_seconds } : {}),
       ...(marks ? { marks } : {}),
     };
-    return { block, notes };
-  }
-
-  // Raw samples: sort, drop what has no usable time or value, then put them on an even grid.
-  const raw = points!
-    .map((p) => ({ t: toSeconds(p.t), v: toValue(p.v) }))
-    .filter((p): p is { t: number; v: number } => p.t !== null && p.v !== null)
-    .sort((a, b) => a.t - b.t);
-  const dropped = points!.length - raw.length;
-  if (dropped > 0) notes.push(`${dropped} sample${dropped === 1 ? "" : "s"} had no usable time or value and were skipped.`);
-  if (raw.length < 2) return { issues: ["points: at least two samples with a time and a value are needed"] };
-
-  const t0 = Math.floor(raw[0]!.t);
-  const span = raw[raw.length - 1]!.t - t0;
-  if (span <= 0) return { issues: ["points: the samples all share one time"] };
-
-  const limit = Math.min(MAX_TREND_POINTS, max_points ?? 240);
-  const spacing = Math.max(1, Math.round(median(raw.slice(1).map((p, i) => p.t - raw[i]!.t).filter((d) => d > 0))));
-  let step = step_seconds ?? spacing;
-  step = Math.max(step, Math.ceil(span / (limit - 1)));
-  if (step > 86400) {
-    return { issues: [`points: the range is too long for ${limit} points at one day or less per step. Send a shorter range.`] };
-  }
-  const count = Math.floor(span / step) + 1;
-
-  const buckets: number[][] = Array.from({ length: count }, () => []);
-  for (const p of raw) {
-    const index = Math.min(count - 1, Math.max(0, Math.round((p.t - t0) / step)));
-    buckets[index]!.push(p.v);
-  }
-  const combine = reduce ?? "mean";
-  const values: Array<number | null> = buckets.map((b) => {
-    if (b.length === 0) return null;
-    if (combine === "max") return Math.max(...b);
-    if (combine === "min") return Math.min(...b);
-    if (combine === "last") return b[b.length - 1]!;
-    return b.reduce((a, c) => a + c, 0) / b.length;
-  });
-
-  // Fill empty steps with a straight line between the neighbours that exist.
-  let filled = 0;
-  let previous = -1;
-  for (let i = 0; i < values.length; i += 1) {
-    if (values[i] === null) continue;
-    if (previous >= 0 && i - previous > 1) {
-      const a = values[previous]!;
-      const b = values[i]!;
-      for (let k = previous + 1; k < i; k += 1) {
-        values[k] = a + ((b - a) * (k - previous)) / (i - previous);
-        filled += 1;
-      }
+    if (start !== undefined && step_seconds !== undefined) {
+      grid = { t0: Date.parse(start) / 1000, step: step_seconds, count: trendPointCount(block) };
     }
-    previous = i;
-  }
-  if (filled > 0) {
-    notes.push(`${filled} empty step${filled === 1 ? "" : "s"} were filled with a straight line between neighbours. Say so in the step if it matters.`);
-    if (filled / count > 0.2) notes.push("More than a fifth of the steps were filled. Check the query range and step before you rely on this chart.");
-  }
-  const out = (values as number[]).map((v) => roundSig(v, digits));
-  if (raw.length !== out.length) {
-    notes.push(`${raw.length} samples became ${out.length} points at ${step} s, combined with ${combine}.`);
+  } else if (prometheus) {
+    const built = prometheusSeriesOf(input, digits, notes);
+    if ("issues" in built) return built;
+    grid = built.grid;
+    block = { ...rest, series: built.series, start: isoTime(grid.t0), step_seconds: grid.step, ...(marks ? { marks } : {}) };
+  } else {
+    // Raw samples: sort, drop what has no usable time or value, then put them on an even grid.
+    const raw = points!
+      .map((p) => ({ t: toSeconds(p.t), v: toValue(p.v) }))
+      .filter((p): p is RawSample => p.t !== null && p.v !== null)
+      .sort((a, b) => a.t - b.t);
+    const dropped = points!.length - raw.length;
+    if (dropped > 0) notes.push(`${dropped} sample${dropped === 1 ? "" : "s"} had no usable time or value and were skipped.`);
+    if (raw.length < 2) return { issues: ["points: at least two samples with a time and a value are needed"] };
+    const found = gridOf(raw, step_seconds, max_points);
+    if ("issue" in found) return { issues: [`points: ${found.issue}`] };
+    grid = found;
+    block = {
+      ...rest,
+      series: gridValues(raw, grid, reduce ?? "mean", digits, notes),
+      start: isoTime(grid.t0),
+      step_seconds: grid.step,
+      ...(marks ? { marks } : {}),
+    };
   }
 
-  let outMarks = marks;
   if (events && events.length > 0) {
     if (marks && marks.length > 0) return { issues: ["marks: send events or marks, not both"] };
-    const placed: Array<{ i: number; label: string }> = [];
-    for (const e of events) {
-      const at = toSeconds(e.at);
-      const i = at === null ? -1 : Math.round((at - t0) / step);
-      if (i < 0 || i >= out.length) {
-        notes.push(`The event "${e.label}" falls outside the range and was left out.`);
-        continue;
-      }
-      placed.push({ i, label: e.label });
-    }
-    if (placed.length > 3) {
-      return { issues: [`events: ${placed.length} events fall inside the range, and a trend carries at most three marks. Keep the ones that explain the shape.`] };
-    }
-    outMarks = placed.sort((a, b) => a.i - b.i);
+    const placed = marksOfEvents(events, grid!, notes);
+    if ("issues" in placed) return placed;
+    if (placed.length > 0) block.marks = placed;
   }
-
-  const block: Record<string, unknown> = {
-    ...rest,
-    series: out,
-    start: new Date(t0 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
-    step_seconds: step,
-    ...(outMarks && outMarks.length > 0 ? { marks: outMarks } : {}),
-  };
+  if (annotations && annotations.length > 0) {
+    if (!grid) {
+      return { issues: ["annotations: need a time axis. Send points or prometheus, or series with start and step_seconds."] };
+    }
+    const placed = annotationsOf(annotations, grid, notes);
+    if ("issues" in placed) return placed;
+    if (placed.length > 0) block.annotations = placed;
+  }
+  if (block.marks !== undefined && (block.marks as unknown[]).length === 0) delete block.marks;
+  if (prometheus && hasNamedSeries(block.series)) {
+    // The builder picked the series, so it drops the lowest ones until the block fits.
+    const series = block.series as unknown[];
+    const before = series.length;
+    while (series.length > 1 && storedJsonBytes(block) > MAX_TREND_BYTES_SENT) series.pop();
+    if (series.length < before) {
+      notes.push(`A trend is at most ${MAX_TREND_BYTES} bytes, so the ${before - series.length} series with the lowest peaks were left out. Send fewer points (max_points) to keep more series.`);
+    }
+  }
   return { block, notes };
 }
 
-type Built = { block: Record<string, unknown>; notes: string[] } | { issues: string[] };
 
 type StatsInput = z.infer<typeof statsInput>;
 
@@ -1575,6 +1913,8 @@ export type FigureOptions = {
   diffLines?: boolean;
   /** The server lists log_lines_v1: it takes a log_lines figure. */
   logLines?: boolean;
+  /** The server lists figure_series_v1: a trend may carry several named series, threshold steps, annotations and a Grafana unit id. */
+  figureSeries?: boolean;
   /** The window of the run, the default range of a log_lines figure. */
   window?: RunWindow;
   /** The clock, for the end of an open window. */
@@ -1810,9 +2150,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const describe = (block: Record<string, unknown>): string => {
   switch (block.type) {
     case "trend": {
-      const series = block.series as unknown[];
+      const points = trendPointCount(block);
       const marks = (block.marks as unknown[] | undefined)?.length ?? 0;
-      return `trend of ${series.length} points${block.step_seconds ? ` at ${block.step_seconds} s` : ""} with ${marks} mark${marks === 1 ? "" : "s"}`;
+      const at = block.step_seconds ? ` at ${block.step_seconds} s` : "";
+      if (!usesFigureSeries(block)) return `trend of ${points} points${at} with ${plural(marks, "mark")}`;
+      const series = hasNamedSeries(block.series) ? (block.series as Array<{ name: string }>) : [];
+      const names = series.length > 0 ? `${series.length} series (${series.map((s) => s.name).join(", ")}) of ` : "";
+      const steps = (block.thresholds as unknown[] | undefined)?.length ?? 0;
+      const annotations = (block.annotations as unknown[] | undefined)?.length ?? 0;
+      return `trend of ${names}${points} points${at} with ${plural(marks, "mark")}, ${plural(steps, "threshold step")} and ${plural(annotations, "annotation")}`;
     }
     case "compare":
       return `compare with ${(block.rows as unknown[]).length} row${(block.rows as unknown[]).length === 1 ? "" : "s"}`;
@@ -1931,6 +2277,25 @@ export function buildFigure(input: BuildFigureInput, options: FigureOptions = {}
     block = { ...figure };
   }
   block = Object.fromEntries(Object.entries(block!).filter(([, v]) => v !== undefined));
+  if (block.type === "trend") {
+    if (options.figureSeries !== true) {
+      const stripped = withoutFigureSeriesInBlock(block);
+      if (stripped.what.length > 0) {
+        block = stripped.block as Record<string, unknown>;
+        notes.push(
+          `Left out ${stripped.what.join(" and ")}: this Tellagen does not list ${FIGURE_SERIES_CAPABILITY} in server_capabilities, so it takes one series. Name the others in the step, or show them in a compare figure.`,
+        );
+      }
+    }
+    if (!usesFigureSeries(block)) {
+      // A trend of one unnamed series prints its unit as text, so a Grafana unit id goes as its symbol.
+      const unit = withUnitAsText(block);
+      if (unit.changed) {
+        block = unit.block;
+        notes.push(`The unit ${String(figure.type === "trend" ? figure.unit : "")} was sent as ${block.unit === undefined ? "no unit" : `"${String(block.unit)}"`}, because a trend of one unnamed series shows its unit as text.`);
+      }
+    }
+  }
   if (options.figureExtras !== true) {
     const stripped = withoutFigureExtrasInBlock(block);
     if (stripped.what.length > 0) {
@@ -1972,7 +2337,7 @@ export function buildFigure(input: BuildFigureInput, options: FigureOptions = {}
 
   if (input.placement === "step_figure") {
     const bytes = new TextEncoder().encode(JSON.stringify(block)).length;
-    const limit = maxStepFigureBytes(block.type);
+    const limit = maxStepFigureBytes(block.type, block);
     if (bytes > limit) {
       return {
         ok: false,

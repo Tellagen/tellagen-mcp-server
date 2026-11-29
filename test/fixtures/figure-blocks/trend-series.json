@@ -1,0 +1,42 @@
+[
+  {
+    "type": "trend",
+    "title": "Memory used by host",
+    "unit": "percent",
+    "series": [
+      {
+        "name": "ci-host-1",
+        "labels": { "instance": "203.0.113.10:9100", "job": "node", "host": "ci-host-1" },
+        "values": [41.2, 44.8, 63.5, 88.1, 91.4, 72.6]
+      },
+      {
+        "name": "ci-host-2",
+        "labels": { "host": "ci-host-2", "instance": "203.0.113.11:9100", "job": "node" },
+        "values": [38.4, 39.1, 40.2, 41.7, 42.3, 40.9]
+      },
+      {
+        "name": "ci-host-3",
+        "values": [52.75, 55.1, 71.25, 79.5, 86.04, 84.2]
+      }
+    ],
+    "start": "2026-11-28T12:00:00Z",
+    "step_seconds": 600,
+    "thresholds": [
+      { "from": 70, "tone": "warning" },
+      { "from": 85, "tone": "critical" }
+    ],
+    "marks": [{ "i": 2, "label": "Runner pool scaled" }],
+    "annotations": [
+      { "at": "2026-11-28T12:21:00Z", "text": "Runner pool scaled to 8 VMs", "source": "github" },
+      { "at": "2026-11-28T12:37:00Z", "end": "2026-11-28T12:50:00Z", "text": "Alert firing", "source": "alert" },
+      { "at": "2026-11-28T12:45:00Z", "text": "Paged the owner", "source": "other" }
+    ],
+    "source": {
+      "kind": "prometheus",
+      "datasource": "Prometheus",
+      "query": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+      "step": "10m"
+    },
+    "example": true
+  }
+]

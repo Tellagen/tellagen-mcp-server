@@ -88,6 +88,17 @@ export function reportedClientName(identity: ClientIdentity | undefined): string
   return identity?.name ?? legacyEnvClient() ?? "mcp-client";
 }
 
+/**
+ * The environment variable that holds the version of the Tellagen plugin that
+ * started this server. The plugin sets it; a server added by hand has none.
+ */
+export const PLUGIN_VERSION_ENV = "TELLAGEN_PLUGIN_VERSION";
+
+/** The Tellagen plugin version, cleaned like the client version. Empty when it is not known. */
+export function pluginVersion(env: Record<string, string | undefined> = process.env): string {
+  return cleanIdentityValue(env[PLUGIN_VERSION_ENV], MAX_VERSION);
+}
+
 /** This computer's name, cleaned for a header. Empty when it has none. */
 export function computerName(): string {
   try {
