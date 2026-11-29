@@ -2,13 +2,21 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { activeRunId } from "../active-run.js";
 import type { TellagenClient } from "../client.js";
-import { runWindowOf, supportsDiffLines, supportsFigureExtras, supportsFigureLimits, supportsLogLines, supportsStatSparklines } from "../diagnosis-structure.js";
+import {
+  runWindowOf,
+  supportsDiffLines,
+  supportsFigureExtras,
+  supportsFigureLimits,
+  supportsFigureSeries,
+  supportsLogLines,
+  supportsStatSparklines,
+} from "../diagnosis-structure.js";
 import { buildFigure, figureToolInputSchema, withoutFigureExtrasInBlock, withoutFigureLimitsInBlock } from "../figures.js";
 
 export const FIGURE_GUIDE_URI = "resource://tellagen/figure-guide";
 
 /** Added to the server instructions so every agent knows figures exist. */
-export const FIGURE_INSTRUCTIONS = `Figures: Tellagen draws typed widgets (stats, compare, trend, table, checks, changes, range_overlap, histogram, run_history, diff, log_lines) from data you send, in the Diagnosis tab, on the timeline and in the postmortem. Use tellagen_build_figure to turn the numbers you read from a tool result into a figure Tellagen accepts: it puts a time series on an even grid of at most 500 points, turns deploy, alert and rollback times into marks, turns cumulative histogram buckets into bucket counts, maps a GitHub Actions run list to a run history, picks the log lines of a Loki result (log_lines), and enforces every limit. Attach the result as a causal step's figure or as a block on a timeline event. A figure owns its numbers: never repeat them in prose, never invent one, and keep units in the unit field. Read ${FIGURE_GUIDE_URI} to choose the widget that fits the question and to learn how to plot data on it.`;
+export const FIGURE_INSTRUCTIONS = `Figures: Tellagen draws typed widgets (stats, compare, trend, table, checks, changes, range_overlap, histogram, run_history, diff, log_lines) from data you send, in the Diagnosis tab, on the timeline and in the postmortem. Use tellagen_build_figure to turn the numbers you read from a tool result into a figure Tellagen accepts: it puts a time series on an even grid of at most 500 points, turns deploy, alert and rollback times into marks, puts the series of a Prometheus result on one grid with their names and labels (figure_series_v1), turns cumulative histogram buckets into bucket counts, maps a GitHub Actions run list to a run history, picks the log lines of a Loki result (log_lines), and enforces every limit. Attach the result as a causal step's figure or as a block on a timeline event. A figure owns its numbers: never repeat them in prose, never invent one, and keep units in the unit field. Read ${FIGURE_GUIDE_URI} to choose the widget that fits the question and to learn how to plot data on it.`;
 
 export const FIGURE_GUIDE = `# Tellagen figures
 
@@ -35,7 +43,7 @@ Use tellagen_build_figure to make one. It reshapes the numbers you already read 
 | --- | --- | --- | --- | --- |
 | What are the few numbers that matter? | stats | yes | yes | 1 to 8 items (4 or fewer is best), title 80, label 48, value 32, caption 64, a sparkline of 4 to 60 values |
 | Did it get better, and is it inside the line? | compare | yes | yes | 1 to 8 rows, 3 details per row |
-| When did it start, and what happened around then? | trend | yes | yes | 2 to 500 points, 3 marks |
+| When did it start, and what happened around then? | trend | yes | yes | 2 to 500 points, 3 marks; with figure_series_v1 1 to 8 named series (name 80, 10 labels), 4 threshold steps, 10 annotations (text 80), at most 40,960 bytes |
 | Which items rank highest? | table | no | yes | 1 to 6 columns, 1 to 12 rows, cell 64 |
 | Which checks passed, failed or did not run? | checks | yes | yes | 1 to 12 items, label 80, detail 160 |
 | What moved from one thing to another? | changes | no | yes | 1 to 8 rows, from and to 80, note 160 |
@@ -83,6 +91,28 @@ Use it when the evidence is how a value moved. Send the raw samples as points an
       "source": { "kind": "promql", "datasource": "prometheus", "query": "sum(rate(...))", "step": "1m" } }
 
 If the values are already on an even grid, send series with start and step_seconds, and marks by index. Empty steps are filled with a straight line and reported, so say so in the step when it matters.
+
+### trend with several series: which host, pod or route moved
+
+When this Tellagen lists figure_series_v1 in server_capabilities, a trend may draw up to 8 named series, Grafana threshold steps and annotations, the way a Grafana time series panel does. Pass run_id to tellagen_build_figure for this check.
+
+1. Run the range query and keep the whole result, with the labels of each series.
+2. Send it as prometheus, as it came: the result list [{ metric, values: [[time, "value"], ...] }], or { result }, or the whole answer { data: { result } }. Never copy values out of it yourself.
+3. Name the series with legend, a Grafana legend template such as {{pod}} or {{route}} {{code}}. Without one the builder uses {{host}} when every series has a host, else {{instance}}, else the label set. Two series with one name fall back to the label set. The labels of each series are copied from the result (at most 10).
+4. The builder puts every series on one even grid. The series with the highest peak comes first and sets the grid. Up to seven more follow by peak, each only when it has values over the whole time of the first. notes names what was left out. Build a figure of its own for a series that matters and was left out.
+5. Set unit to a Grafana unit id: percent (0 to 100), percentunit (0 to 1), bytes, decbytes, s, ms, reqps or short. Any other unit is free text, as before.
+6. Send the alert rule's threshold steps as thresholds: [{ from, tone }], lowest first, tone warning or critical, at most 4. Never send threshold and thresholds together.
+7. Send the facts on the time axis as annotations: [{ at, end, text, source }], at most 10 inside the range. A range has end. source is alert, github, timeline, grafana or other. Take each time from a tool result: the alert's firing span, a deploy, a merged pull request, a timeline event. An annotation outside the range is left out and a range is cut to it, and notes says so.
+8. Never send min, max, mean or last. Tellagen works them out from the values.
+
+    { "type": "trend", "title": "Memory by host", "unit": "percent", "reduce": "max", "legend": "{{host}}",
+      "prometheus": [ { "metric": { "host": "db-1" }, "values": [ [ 1794000000, "61.2" ], [ 1794000060, "91.4" ] ] },
+                      { "metric": { "host": "db-2" }, "values": [ [ 1794000000, "40.1" ], [ 1794000060, "42.0" ] ] } ],
+      "thresholds": [ { "from": 80, "tone": "warning" }, { "from": 90, "tone": "critical" } ],
+      "annotations": [ { "at": 1794000030, "text": "Deploy 4b7a2d1", "source": "github" } ],
+      "source": { "kind": "promql", "datasource": "prometheus", "query": "max by (host) (mem_used_percent)", "step": "1m" } }
+
+Without figure_series_v1 the builder sends the older shape: the series with the highest peak only, the critical step (else the lowest one) as the threshold line, the annotations as marks (at most three), and a Grafana unit id as text (percentunit becomes % with the values times 100). notes says what was left out, so name the other series in the step. The timeline tools and tellagen_complete_investigation do the same with a figure you send to such a Tellagen.
 
 ### stats: the few numbers that matter
 
@@ -209,7 +239,7 @@ Call tellagen_build_figure with placement step_figure or timeline_block, and use
 
 ## Getting the data from other servers
 
-- Grafana or Prometheus: a range query returns time and value pairs. Send them as points. Run the same query on two equal windows for a compare.
+- Grafana or Prometheus: a range query returns time and value pairs. Send them as points, or the whole result of several series as prometheus (figure_series_v1). Run the same query on two equal windows for a compare.
 - Loki: a count over time by step is a trend. A count by label over two windows is a compare. The lines of a query result are a log_lines figure, and it is better than a stats tile for log evidence, because the reader can read the lines.
 - Prometheus histograms: the _bucket series summed by le over two equal windows are a histogram. Send them as buckets.
 - GitHub Actions: failed jobs of one run go in checks, failures first. The runs of a branch are a run_history: send the run list as github_runs.
@@ -233,6 +263,16 @@ const isLogLines = (figure: unknown): boolean =>
 const usesFigureExtras = (figure: unknown): boolean =>
   withoutFigureExtrasInBlock(figure).what.length > 0;
 
+/** A trend that asks for a field of figure_series_v1: a Prometheus result, named series, threshold steps or annotations. */
+const usesFigureSeriesInput = (figure: unknown): boolean => {
+  if (typeof figure !== "object" || figure === null) return false;
+  const f = figure as Record<string, unknown>;
+  if (f.type !== "trend") return false;
+  const some = (value: unknown) => Array.isArray(value) && value.length > 0;
+  const named = Array.isArray(f.series) && typeof f.series[0] === "object" && f.series[0] !== null;
+  return f.prometheus !== undefined || named || some(f.thresholds) || some(f.annotations);
+};
+
 /** A stats figure that asks for a sparkline: an item with points, or with a ready spark. */
 const usesStatSparklines = (figure: unknown): boolean => {
   if (typeof figure !== "object" || figure === null) return false;
@@ -247,7 +287,7 @@ export function registerFigureTools(server: McpServer, client: TellagenClient): 
     {
       title: "Build a figure",
       description:
-        "Turn numbers you already read from a tool result into a figure (a typed widget) that Tellagen draws, and check it against Tellagen's limits before you send it. Widgets: stats (headline numbers: aim for 4, up to 8 with figure_extras_v1, and an optional title), compare (before and after per host, route or job, with an SLO line), trend (a series over time with up to 3 marks), table (a ranked list, up to 12 rows), checks (pass or fail per check, up to 12), changes (a value that moved from one thing to another), range_overlap (2 to 4 ranges that meet), histogram (bucket counts before and after), run_history (CI or deploy runs with the regression and fix marks), diff (the changed lines of a code change), log_lines (the log lines of a Loki result that prove a claim, or the proof that there are none). For a time series send raw samples as points and the deploy, alert or rollback times as events: the tool puts them on an even grid of at most 500 points and works out the mark positions. For a histogram send Prometheus cumulative le buckets as buckets; for a run history send the GitHub Actions run list as github_runs; for a diff send the patch of one file: a change of 12 or fewer changed lines is sent whole with each removed line next to the line that replaced it, a longer one needs select_hunks (at most 3 hunks). A stats item may carry points, the samples of the range query its value came from: they become the sparkline of the tile (at most 60 values, oldest first), only when this Tellagen lists stat_sparklines_v1. A title is a name of what the figure shows, never a sentence. Pass run_id so unchanged lines and line numbers are added only when this Tellagen lists diff_lines_v1, a stats title, more than 4 stats and runs_not_shown only when it lists figure_extras_v1, a sparkline only when it lists stat_sparklines_v1, and the limit of a compare row only when it lists figure_limits_v1 (a row with a limit needs no before; never put a limit in before). It has no data of its own and never invents a value, so send only numbers from a tool result you can cite. placement step_figure is for a causal step (any type except table and changes, one per step). placement timeline_block is for a timeline event (any type). Read resource://tellagen/figure-guide to choose the widget and to see how to plot data on it.",
+        "Turn numbers you already read from a tool result into a figure (a typed widget) that Tellagen draws, and check it against Tellagen's limits before you send it. Widgets: stats (headline numbers: aim for 4, up to 8 with figure_extras_v1, and an optional title), compare (before and after per host, route or job, with an SLO line), trend (a series over time with up to 3 marks; with figure_series_v1 up to 8 named series from a Prometheus result, threshold steps, annotations and a Grafana unit id), table (a ranked list, up to 12 rows), checks (pass or fail per check, up to 12), changes (a value that moved from one thing to another), range_overlap (2 to 4 ranges that meet), histogram (bucket counts before and after), run_history (CI or deploy runs with the regression and fix marks), diff (the changed lines of a code change), log_lines (the log lines of a Loki result that prove a claim, or the proof that there are none). For a time series send raw samples as points and the deploy, alert or rollback times as events: the tool puts them on an even grid of at most 500 points and works out the mark positions. For a histogram send Prometheus cumulative le buckets as buckets; for a run history send the GitHub Actions run list as github_runs; for a diff send the patch of one file: a change of 12 or fewer changed lines is sent whole with each removed line next to the line that replaced it, a longer one needs select_hunks (at most 3 hunks). A stats item may carry points, the samples of the range query its value came from: they become the sparkline of the tile (at most 60 values, oldest first), only when this Tellagen lists stat_sparklines_v1. A title is a name of what the figure shows, never a sentence. Pass run_id so unchanged lines and line numbers are added only when this Tellagen lists diff_lines_v1, a stats title, more than 4 stats and runs_not_shown only when it lists figure_extras_v1, a sparkline only when it lists stat_sparklines_v1, several series, threshold steps, annotations and a Grafana unit id on a trend only when it lists figure_series_v1, and the limit of a compare row only when it lists figure_limits_v1 (a row with a limit needs no before; never put a limit in before). It has no data of its own and never invents a value, so send only numbers from a tool result you can cite. placement step_figure is for a causal step (any type except table and changes, one per step). placement timeline_block is for a timeline event (any type). Read resource://tellagen/figure-guide to choose the widget and to see how to plot data on it.",
       inputSchema: {
         placement: z
           .enum(["step_figure", "timeline_block"])
@@ -260,7 +300,7 @@ export function registerFigureTools(server: McpServer, client: TellagenClient): 
           .string()
           .min(1)
           .optional()
-          .describe("The investigation run you are working on. For a diff, a stats, a run_history or a log_lines figure, Tellagen is asked which features it lists in server_capabilities (diff_lines_v1: unchanged lines and line numbers; figure_extras_v1: a stats title, more than 4 stats, runs_not_shown; stat_sparklines_v1: the sparkline of a stats item; figure_limits_v1: a limit on a compare row; log_lines_v1: log_lines) and, for log_lines, what the run window is. Without it the latest pickup of this process decides."),
+          .describe("The investigation run you are working on. For a diff, a stats, a trend, a run_history or a log_lines figure, Tellagen is asked which features it lists in server_capabilities (diff_lines_v1: unchanged lines and line numbers; figure_extras_v1: a stats title, more than 4 stats, runs_not_shown; stat_sparklines_v1: the sparkline of a stats item; figure_series_v1: several series, threshold steps and annotations on a trend; figure_limits_v1: a limit on a compare row; log_lines_v1: log_lines) and, for log_lines, what the run window is. Without it the latest pickup of this process decides."),
       },
     },
     async ({ run_id: givenRunId, ...input }) => {
@@ -269,10 +309,11 @@ export function registerFigureTools(server: McpServer, client: TellagenClient): 
       const figureExtras = usesFigureExtras(input.figure) ? await supportsFigureExtras(client, run_id) : false;
       const figureLimits = usesFigureLimits(input.figure) ? await supportsFigureLimits(client, run_id) : false;
       const statSparklines = usesStatSparklines(input.figure) ? await supportsStatSparklines(client, run_id) : false;
+      const figureSeries = usesFigureSeriesInput(input.figure) ? await supportsFigureSeries(client, run_id) : false;
       const isLogs = isLogLines(input.figure);
       const logLines = isLogs ? await supportsLogLines(client, run_id) : false;
       const window = isLogs ? await runWindowOf(client, run_id) : undefined;
-      const result = buildFigure(input, { diffLines, figureExtras, figureLimits, statSparklines, logLines, window });
+      const result = buildFigure(input, { diffLines, figureExtras, figureLimits, statSparklines, figureSeries, logLines, window });
       if (!result.ok) {
         return {
           content: [

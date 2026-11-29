@@ -6,8 +6,10 @@ import { formatError } from "../errors.js";
 import {
   DIFF_LINES_CAPABILITY,
   FIGURE_EXTRAS_CAPABILITY,
+  FIGURE_SERIES_CAPABILITY,
   LOG_LINES_CAPABILITY,
   supportsDiffLines,
+  supportsFigureSeries,
   supportsFigureExtras,
   supportsFigureLimits,
   FIGURE_LIMITS_CAPABILITY,
@@ -22,6 +24,7 @@ import {
   withoutDiffLineDetailInBlock,
   withoutFigureExtrasInBlock,
   withoutFigureLimitsInBlock,
+  withoutFigureSeriesInBlock,
   withoutStatSparklinesInBlock,
 } from "../figures.js";
 
@@ -125,9 +128,10 @@ function postmortemImportBody(input: {
  * The blocks of a timeline event as the backend takes them. A diff block loses
  * its unchanged lines and line numbers unless the backend advertises
  * diff_lines_v1, a stats or run_history block loses its figure extras unless
- * it advertises figure_extras_v1, and a stats block loses its sparklines unless
- * it advertises stat_sparklines_v1, because an older one rejects them and
- * drops the block.
+ * it advertises figure_extras_v1, a stats block loses its sparklines unless
+ * it advertises stat_sparklines_v1, and a trend keeps one series unless it
+ * advertises figure_series_v1, because an older one rejects them and drops the
+ * block.
  */
 async function blocksForBackend<T extends { blocks?: unknown[] }>(
   client: TellagenClient,
@@ -168,6 +172,17 @@ async function blocksForBackend<T extends { blocks?: unknown[] }>(
   if (extrasRemoved.length > 0 && !(await supportsFigureExtras(client))) {
     blocks = noExtras;
     notices.push(unsupportedNotice(extrasRemoved, FIGURE_EXTRAS_CAPABILITY));
+  }
+
+  const seriesRemoved: string[] = [];
+  const oneSeries = blocks.map((block, index) => {
+    const result = withoutFigureSeriesInBlock(block);
+    if (result.what.length > 0) seriesRemoved.push(`blocks[${index}]`);
+    return result.block;
+  });
+  if (seriesRemoved.length > 0 && !(await supportsFigureSeries(client))) {
+    blocks = oneSeries;
+    notices.push(unsupportedNotice(seriesRemoved, FIGURE_SERIES_CAPABILITY));
   }
 
   const sparksRemoved: string[] = [];

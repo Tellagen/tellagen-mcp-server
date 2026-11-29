@@ -29,15 +29,21 @@ import {
   MAX_STEP_FIGURE_BYTES,
   FIGURE_EXTRAS_CAPABILITY,
   FIGURE_LIMITS_CAPABILITY,
+  FIGURE_SERIES_CAPABILITY,
   rangeOverlapBlockSchema,
   runHistoryBlockSchema,
   STAT_SPARKLINES_CAPABILITY,
   statsSparkSchema,
+  thresholdStepsSchema,
+  trendAnnotationsSchema,
+  trendSeriesField,
   withoutDiffLineDetailInBlock,
   withoutFigureExtrasInBlock,
   withoutFigureLimitsInBlock,
+  withoutFigureSeriesInBlock,
   withoutStatSparklinesInBlock,
 } from "./figures.js";
+import { trendPointCount } from "./trend-series.js";
 
 import { ALERT_REPEAT_CAPABILITY, rememberRepeatLead, repeatLeadOf } from "./cause-lead.js";
 import { knownRunWindow, rememberRunWindow, type RunWindow } from "./run-window.js";
@@ -54,7 +60,7 @@ export const RUN_IMAGES_CAPABILITY = "run_images_v1";
 export const DIFF_LINES_CAPABILITY = "diff_lines_v1";
 /** The server takes a log_lines figure. */
 export const LOG_LINES_CAPABILITY = "log_lines_v1";
-export { FIGURE_EXTRAS_CAPABILITY, FIGURE_LIMITS_CAPABILITY, STAT_SPARKLINES_CAPABILITY };
+export { FIGURE_EXTRAS_CAPABILITY, FIGURE_LIMITS_CAPABILITY, FIGURE_SERIES_CAPABILITY, STAT_SPARKLINES_CAPABILITY };
 /**
  * result_summary.current_state ("Still happening?") and ruled_out[].still_possible.
  * A server and a client capability: the server keeps the two fields only for a
@@ -182,6 +188,15 @@ export async function supportsFigureExtras(
 export async function supportsStatSparklines(client: TellagenClient, runId?: string): Promise<boolean> {
   if (runId !== undefined) return supportsCapability(client, runId, STAT_SPARKLINES_CAPABILITY);
   return latestCapabilities.get(client)?.has(STAT_SPARKLINES_CAPABILITY) ?? false;
+}
+
+/**
+ * Whether the backend takes several named series, threshold steps, annotations
+ * and a Grafana unit id on a trend. Decided like supportsDiffLines.
+ */
+export async function supportsFigureSeries(client: TellagenClient, runId?: string): Promise<boolean> {
+  if (runId !== undefined) return supportsCapability(client, runId, FIGURE_SERIES_CAPABILITY);
+  return latestCapabilities.get(client)?.has(FIGURE_SERIES_CAPABILITY) ?? false;
 }
 
 /** Whether the backend takes result_summary.current_state and ruled_out[].still_possible. */
@@ -471,7 +486,9 @@ const trendFigure = z
     ...blockCommon,
     title: line(0, 80).optional(),
     unit: line(0, 12).optional(),
-    series: z.array(blockNumber).min(2).max(500),
+    series: trendSeriesField,
+    thresholds: thresholdStepsSchema.optional(),
+    annotations: trendAnnotationsSchema.optional(),
     start: z.string().datetime({ offset: true }).optional(),
     step_seconds: z.number().int().min(1).max(86400).optional(),
     max: positiveBlockNumber.optional(),
@@ -552,12 +569,13 @@ export const stepFigureSchema = z
           message: "send start and step_seconds together",
         });
       }
+      const points = trendPointCount(figure);
       figure.marks?.forEach((mark, index) => {
-        if (mark.i >= figure.series.length) {
+        if (mark.i >= points) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ["marks", index, "i"],
-            message: `must be a point index from 0 to ${figure.series.length - 1}`,
+            message: `must be a point index from 0 to ${points - 1}`,
           });
         }
       });
@@ -566,7 +584,7 @@ export const stepFigureSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: issue.path, message: issue.message });
     }
     const bytes = new TextEncoder().encode(JSON.stringify(figure)).length;
-    const limit = maxStepFigureBytes(figure.type);
+    const limit = maxStepFigureBytes(figure.type, figure);
     if (bytes > limit) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -575,7 +593,7 @@ export const stepFigureSchema = z
     }
   })
   .describe(
-    "ONE timeline block object that shows the step's key numbers, validated like a timeline event block. compare = a before and after with an optional threshold; trend = a series over time (give source with the query that produced it); stats = 2 to 4 key numbers; checks = pass or fail per check; range_overlap = two to four ranges that meet; histogram = bucket counts before and after; run_history = CI or deploy runs oldest first with the regression and fix marks; diff = up to 12 changed lines of the change; log_lines = the log lines that prove a claim, or the proof that there are none (needs log_lines_v1). Build it with tellagen_build_figure (placement step_figure). Never invent a number: every value must come from a tool result.",
+    "ONE timeline block object that shows the step's key numbers, validated like a timeline event block. compare = a before and after with an optional threshold; trend = a series over time (give source with the query that produced it; up to 8 named series, threshold steps and annotations with figure_series_v1); stats = 2 to 4 key numbers; checks = pass or fail per check; range_overlap = two to four ranges that meet; histogram = bucket counts before and after; run_history = CI or deploy runs oldest first with the regression and fix marks; diff = up to 12 changed lines of the change; log_lines = the log lines that prove a claim, or the proof that there are none (needs log_lines_v1). Build it with tellagen_build_figure (placement step_figure). Never invent a number: every value must come from a tool result.",
   );
 
 /* ------------------------------------------------------------------ */
@@ -1159,6 +1177,32 @@ export function stripResultFigureExtras(summary: unknown): {
 }
 
 /**
+ * A result summary whose trend figures carry one unnamed series, a threshold
+ * line instead of threshold steps, marks instead of annotations and the unit
+ * as text: a backend without figure_series_v1 rejects the newer shape and
+ * drops the whole figure. `removed` names each figure that was changed.
+ */
+export function stripResultFigureSeries(summary: unknown): {
+  summary: unknown;
+  removed: string[];
+} {
+  const removed: string[] = [];
+  if (!isRecord(summary) || !Array.isArray(summary.causal_paths)) return { summary, removed };
+  const causalPaths = summary.causal_paths.map((path, pathIndex) => {
+    if (!isRecord(path) || !Array.isArray(path.steps)) return path;
+    const steps = path.steps.map((step, stepIndex) => {
+      if (!isRecord(step) || !("figure" in step)) return step;
+      const result = withoutFigureSeriesInBlock(step.figure);
+      if (result.what.length === 0) return step;
+      removed.push(`causal_paths[${pathIndex}].steps[${stepIndex}].figure`);
+      return { ...step, figure: result.block };
+    });
+    return { ...path, steps };
+  });
+  return removed.length > 0 ? { summary: { ...summary, causal_paths: causalPaths }, removed } : { summary, removed };
+}
+
+/**
  * A result summary whose stats figures carry no sparkline: a backend without
  * stat_sparklines_v1 rejects the field and drops the whole figure. `removed`
  * names each figure that was changed.
@@ -1387,6 +1431,9 @@ export function unsupportedNotice(
   }
   if (capability === PLAIN_STATUS_CAPABILITY) {
     return `This Tellagen does not list ${capability} for this run, so ${shown}${more} were not sent and the rest went through. Say in the headline or a finding whether the problem is still happening.`;
+  }
+  if (capability === FIGURE_SERIES_CAPABILITY) {
+    return `This Tellagen backend does not advertise ${capability}, so the trends of ${shown}${more} were sent with their first series only, the critical threshold step as the threshold line, the annotations as marks and the unit as text. Name the other series in the step. Update Tellagen to show them.`;
   }
   if (capability === FIGURE_EXTRAS_CAPABILITY) {
     return `This Tellagen backend does not advertise ${capability}, so the stats title, the stats after the fourth and runs_not_shown of ${shown}${more} were not sent and the rest of the figure went through. Update Tellagen to show them.`;

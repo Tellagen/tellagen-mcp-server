@@ -2,6 +2,17 @@
 
 All notable changes to `@tellagen/mcp-server` are in this file. The newest version is first. Each heading is `## <version> - <date>`; the release workflow copies the section of the tagged version into the GitHub release.
 
+## 0.11.0 - Unreleased
+
+### Added
+
+- A trend of several series (`figure_series_v1`). `tellagen_build_figure` takes a Prometheus range result as `prometheus` (the result list, `{result}` or `{data: {result}}`) and an optional Grafana `legend` template such as `{{pod}}`. It puts every series on one even grid: the series with the highest peak first, then up to seven more that have values over the same time. Each series is named by the legend (default `{{host}}`, else `{{instance}}`, else the label set; two series with one name fall back to the label set) and keeps the labels of the result, at most 10. A trend also takes named series already on a grid (`series` as `{name, labels, values}`), a Grafana unit id in `unit` (`percent`, `percentunit`, `bytes`, `decbytes`, `s`, `ms`, `reqps`, `short`), threshold steps (`thresholds`: `{from, tone}`, lowest first, `warning` or `critical`) and annotations on the time axis (`annotations`: `{at, end, text, source}`; one outside the range is left out and a range is cut to it). The builder checks the limits of the API: 8 series, a name of 80 characters, 10 labels, 4 steps that rise, 10 annotations of 80 characters inside the range, and at most 40,960 bytes for the block. It builds this shape only when the pickup lists `figure_series_v1`. Otherwise it sends the older shape and says so in `notes`: the series with the highest peak, the critical step (else the lowest) as the `threshold` line, the annotations as marks (at most three) and the unit id as text (`percentunit` becomes `%`, with the values times 100). The timeline tools and `tellagen_complete_investigation` do the same with a trend sent to a Tellagen that does not list it, with an `mcp_notice`.
+- The plugin version. The pickup sends `client.plugin_version` from `TELLAGEN_PLUGIN_VERSION`, which the Tellagen plugin sets, so Tellagen can show which plugin ran a diagnosis. With the variable not set, nothing is sent. A Tellagen that refuses the field gets the same pickup without it, once.
+
+### Changed
+
+- The figure guide (`resource://tellagen/figure-guide`), the skill guide and the README teach the trend of several series.
+
 ## 0.10.0 - 2026-11-28
 
 ### Added
