@@ -136,6 +136,36 @@
       "blocks": [{"type": "stats", "items": [{"label": "p95 latency", "value": "4.2 s", "spark": {"values": [0.4, 0.9, 2.1, 4.2], "window_seconds": 30}}]}],
       "field": "blocks[0].items[0].spark.window_seconds",
       "message": "must be a whole number of seconds from 60 to 2592000"
+    },
+    {
+      "name": "two series of different lengths",
+      "blocks": [{"type": "trend", "series": [{"name": "ci-host-1", "values": [11.3, 11.4, 23.0]}, {"name": "ci-host-3", "values": [40, 41]}]}],
+      "field": "blocks[0].series[1].values",
+      "message": "needs 3 points like series[0] (got 2)"
+    },
+    {
+      "name": "threshold steps and a threshold together",
+      "blocks": [{"type": "trend", "series": [38, 41], "threshold": {"value": 80}, "thresholds": [{"from": 70, "tone": "warning"}]}],
+      "field": "blocks[0].thresholds",
+      "message": "cannot be combined with threshold; send one of them"
+    },
+    {
+      "name": "an annotation outside the range",
+      "blocks": [{"type": "trend", "series": [38, 41], "start": "2026-11-28T12:00:00Z", "step_seconds": 60, "annotations": [{"at": "2026-11-28T13:00:00Z", "text": "Deploy", "source": "github"}]}],
+      "field": "blocks[0].annotations[0].at",
+      "message": "must be inside the figure's range (2026-11-28T12:00:00Z to 2026-11-28T12:01:00Z)"
+    },
+    {
+      "name": "text in a number column",
+      "blocks": [{"type": "table", "columns": [{"label": "host", "kind": "label"}, {"label": "Memory used", "kind": "number", "unit": "percent"}], "rows": [{"cells": ["ci-host-1", "high"]}]}],
+      "field": "blocks[0].rows[0].cells[1]",
+      "message": "must be a number"
+    },
+    {
+      "name": "a stat unit without a number",
+      "blocks": [{"type": "stats", "items": [{"label": "Memory used", "value": "88.2%", "unit": "percent"}]}],
+      "field": "blocks[0].items[0].unit",
+      "message": "needs number"
     }
   ]
 }
