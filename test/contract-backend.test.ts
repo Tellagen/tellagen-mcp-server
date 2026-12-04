@@ -128,7 +128,7 @@ describe("contracts/mcp-protocol.json says what the source does", () => {
 
   it("lists every route of the diagnosis path that the source calls, and no other", () => {
     const literals = new Set<string>();
-    for (const match of source.matchAll(/[`"}](\/api\/v1\/(?:auth\/device|auth\/me|settings\/agent\/tool-report|investigations|investigation-runs|incidents\/\$\{[^}]+\}\/(?:findings|investigations\b))[^`"]*)[`"]/g)) {
+    for (const match of source.matchAll(/[`"}](\/api\/v1\/(?:auth\/device|auth\/me|settings\/agent\/tool-report|answers|investigations|investigation-runs|incidents\/\$\{[^}]+\}\/(?:findings|investigations\b))[^`"]*)[`"]/g)) {
       literals.add(
         match[1]!
           .replace(/\$\{query\}/g, "")
@@ -210,6 +210,20 @@ describe("a deliberate break turns the check red with the name of the field", ()
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("POST /api/v1/investigations/{id}/pickup");
     expect(problems[0]).toContain('"model"');
+  });
+
+  it("names the flag of a group with no data when Tellagen stops returning it, and skips the route for a bundle that has none", () => {
+    const broken = backend();
+    const answers = broken.routes.find((route) => route.path === "/api/v1/answers")!;
+    answers.response_fields = answers.response_fields.filter((field) => field !== "facts.groups.no_data");
+    const problems = compareProtocols(ours, broken);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("POST /api/v1/answers");
+    expect(problems[0]).toContain('"facts.groups.no_data"');
+    // A bundle older than the route has no such route at all, so the check waits.
+    broken.routes = broken.routes.filter((route) => route.path !== "/api/v1/answers");
+    expect(compareProtocols(ours, broken, "2026-11-28.2")).toEqual([]);
+    expect(compareProtocols(ours, broken, "2026-12-02.1").join("\n")).toContain("POST /api/v1/answers: the server calls this route");
   });
 
   it("names the response field, the route, the capability, the header and the error code", () => {

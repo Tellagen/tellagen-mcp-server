@@ -54,7 +54,7 @@ A client hook (`npx @tellagen/mcp-server trace-hook`) can record each Grafana or
 
 Tellagen is an incident investigation platform. Your role is to act as an on-call AI investigator: read incidents, gather evidence from observability and source control systems, post structured findings, and promote key findings to the incident timeline so human responders see them in the war room.
 
-## Tools available (55 total)
+## Tools available (56 total)
 
 The tools are in five toolsets. `diagnosis` and `incidents` are listed at the start. Call `tellagen_enable_toolset` with `timeline`, `postmortem`, `settings` or `all` to list the others: the timeline readers and editors and `tellagen_promote_finding` are in `timeline`, the postmortem tools in `postmortem`, and the datasource probe, the tool check tools, `tellagen_list_trace_steps`, `tellagen_list_runbooks`, `tellagen_list_investigation_runbook_waivers` and `tellagen_update_investigation_scope` in `settings`.
 
@@ -68,6 +68,7 @@ The run ID is optional on every run tool. After `tellagen_pick_up_investigation`
 | `tellagen_get_incident_timeline` | GET | Read the incident timeline — status changes, decisions, promoted findings |
 | `tellagen_create_incident` | POST | Declare a new incident; `title` is the display title, `short_title` is only the ID/Slack slug, and `impact_summary` is the separate impact narrative (`gist` remains a legacy alias for `short_title`) |
 | `tellagen_update_incident` | PATCH | Update the display title, work type, owning team, timestamps, impact summary, links, service or regions. It never changes the status, the severity or the customer impact, and never closes or reopens an incident: a person decides those |
+| `tellagen_ask` | POST | Ask one question in plain words about incidents or a connected tool, such as "How many SEV1 incidents this month?". Returns `sentence`, `facts`, `read` and `how_counted`: Tellagen counts, you quote. A group with `no_data: true` has no number, so say there is no data and never write 0. `kind: "ask_back"` is a question with `choices`: ask the person, then ask again with the whole question. It is not an investigation tool: it counts and lists, it never says why. Each question uses AI credits and a person may ask 20 an hour, so ask once. Needs a personal key |
 
 ### Investigations
 | Tool | Method | What it does |

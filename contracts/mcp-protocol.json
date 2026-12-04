@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "about": "What this server sends to Tellagen and relies on, for the diagnosis path. A test keeps this file equal to the source, and a second test compares it with the protocol file that Tellagen publishes in the contract bundle (contracts/runbooks/v2/client-protocol.json) once the pinned bundle has one. A name that Tellagen no longer knows turns the second test red and names the route and the field.",
+  "about": "What this server sends to Tellagen and relies on, for the diagnosis path and for the answers to questions. A test keeps this file equal to the source, and a second test compares it with the protocol file that Tellagen publishes in the contract bundle (contracts/runbooks/v2/client-protocol.json) once the pinned bundle has one. A name that Tellagen no longer knows turns the second test red and names the route and the field.",
   "protocol_capabilities_sent": [
     "alert_repeat_v1",
     "cause_lead_v1",
@@ -238,6 +238,14 @@
       "request_fields": ["state", "failure_code"],
       "response_fields": ["request", "request.state"],
       "error_codes": ["run_request_not_available"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/answers",
+      "since_bundle": "2026-12-02.1",
+      "request_fields": ["question"],
+      "response_fields": ["kind", "code", "sentence", "facts", "facts.id", "facts.label", "facts.value", "facts.total", "facts.status", "facts.measure", "facts.group_by", "facts.groups", "facts.groups.label", "facts.groups.value", "facts.groups.no_data", "facts.items", "facts.more_rows", "read", "how_counted", "how_counted.label", "how_counted.text", "definitions", "notes", "choices", "examples"],
+      "error_codes": ["personal_key_required", "ask_tellagen_disabled", "ask_tellagen_unavailable", "ask_rate_limited", "ask_in_progress", "invalid_message", "permission_denied", "missing_role_permission", "missing_scope"]
     }
   ]
 }
