@@ -14,7 +14,7 @@ export const TOOLSET_SUMMARY: Record<Toolset, string> = {
   diagnosis:
     "Run a diagnosis: find and pick up a run, post trace steps, checks, causes and findings, build figures and source links, and complete the run.",
   incidents:
-    "Read and edit incidents, services, impact and affected customers, search, start a run, and read an incident's runs and findings.",
+    "Read and edit incidents, services, impact and affected customers, search, ask a question, start a run, and read an incident's runs and findings.",
   timeline: "Read and edit timeline events and comments, and promote a finding to the timeline.",
   postmortem: "Postmortem revision proposals, legacy postmortem imports and runbook candidates from a postmortem.",
   settings:
@@ -75,6 +75,10 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { name: "tellagen_get_investigation_workspace", toolset: "incidents", effect: "read" },
   { name: "tellagen_list_findings", toolset: "incidents", effect: "read" },
   { name: "tellagen_get_finding", toolset: "incidents", effect: "read" },
+  // A question runs a model and spends AI credits of the workspace, and Tellagen counts it against the person's
+  // hour. That is why it is "add", not "read": a client that approves reads by itself still asks for it, and a
+  // listened run (reads only) never calls it.
+  { name: "tellagen_ask", toolset: "incidents", effect: "add" },
   // timeline
   { name: "tellagen_get_timeline_event", toolset: "timeline", effect: "read" },
   { name: "tellagen_update_timeline_event", toolset: "timeline", effect: "change" },

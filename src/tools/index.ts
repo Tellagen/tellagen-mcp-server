@@ -15,6 +15,7 @@ import {
   toolAnnotations,
 } from "./catalog.js";
 import { registerIncidentTools } from "./incidents.js";
+import { registerAskTools } from "./ask.js";
 import { registerInvestigationTools } from "./investigations.js";
 import { registerCauseTools } from "./causes.js";
 import { registerFindingTools } from "./findings.js";
@@ -87,6 +88,7 @@ export function registerAllTools(
   } as unknown as McpServer;
 
   registerIncidentTools(collector, client);
+  registerAskTools(collector, client);
   registerInvestigationTools(collector, client);
   registerFindingTools(collector, client);
   registerAmendmentTools(collector, client);

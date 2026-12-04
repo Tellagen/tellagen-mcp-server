@@ -45,6 +45,8 @@ describe("tools a listened run may use", () => {
       "tellagen_enable_toolset",
       "tellagen_start_investigation",
       "tellagen_promote_finding",
+      // A question runs a model on the workspace's AI credits, so nobody-watching runs never ask one.
+      "tellagen_ask",
     ]) {
       expect(names, refused).not.toContain(refused);
     }
