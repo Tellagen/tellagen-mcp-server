@@ -1,6 +1,6 @@
 {
-  "contract_version": "2026-11-28.2",
-  "bundle_sha256": "a32ace7337bf4c0d038d1e39bf06a2833f18000b70bd58de55faf89aa8239410",
+  "contract_version": "2026-12-05.1",
+  "bundle_sha256": "1288e2df504c10a345463dc53049eb1a74c053effb9d419536f5b496a24423c7",
   "bundle_digest_algorithm": "sha256(sorted(path + NUL + file_sha256 + LF))",
   "files": [
     {
@@ -10,8 +10,8 @@
     },
     {
       "path": "v2/alert-verdict.guidance.json",
-      "sha256": "8570a5afb8a094aa392a334762bd1526ddd3aa19dca6d9b10230341577319be8",
-      "bytes": 15671
+      "sha256": "bad108352b702a3ae62394cfadb9bd5f3ef6d7955cfcca2bad4aa23da7bfffba",
+      "bytes": 19202
     },
     {
       "path": "v2/cause-lead.guidance.json",
@@ -25,8 +25,8 @@
     },
     {
       "path": "v2/client-protocol.json",
-      "sha256": "168a86d374d399042e3646d6672fd7fe0a1ef2e068bb239d692ff302272b9d02",
-      "bytes": 42978
+      "sha256": "af4a48662fb1c0d3ff3b6f4e7cc0cba4aab93e57fbb96508c4481943a2a00570",
+      "bytes": 45073
     },
     {
       "path": "v2/client-writes.guidance.json",
@@ -85,8 +85,8 @@
     },
     {
       "path": "v2/result-summary.guidance.json",
-      "sha256": "ae54cb8ccf795df37ed00b139ece9cffa8d848c6f988071ae1e3be028c90dc05",
-      "bytes": 15473
+      "sha256": "429ce60135c21e18b79a920bd97bca9d2250741c300587f652947348eeb9a9ba",
+      "bytes": 16292
     },
     {
       "path": "v2/runbook-definition.schema.json",
