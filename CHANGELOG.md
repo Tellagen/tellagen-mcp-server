@@ -2,7 +2,7 @@
 
 All notable changes to `@tellagen/mcp-server` are in this file. The newest version is first. Each heading is `## <version> - <date>`; the release workflow copies the section of the tagged version into the GitHub release.
 
-## Unreleased
+## 0.12.0 - 2026-12-06
 
 ### Added
 
@@ -10,6 +10,10 @@ All notable changes to `@tellagen/mcp-server` are in this file. The newest versi
 - The tool is in the `incidents` toolset, which is on by default. It needs a personal key (the browser sign-in makes one): a workspace key or a key made by hand with other scopes gets `personal_key_required`, and the tool says to call `tellagen_sign_in`. A workspace that has answers to questions turned off gets `ask_tellagen_disabled`, a person who asked 20 questions in an hour gets `ask_rate_limited` (the limit is shared with the Ask Tellagen chat), and a Tellagen with no such route (HTTP 404) gets a plain message that the workspace needs an update.
 - `tellagen_ask` is listed as a tool that adds, not one that reads, because a question runs a model on the AI credits of the workspace. A client that approves reads by itself still asks, the server never sends the same call twice (a second answer would spend more credits), and a run started with `tellagen-mcp-server listen` never calls it.
 - The route and the fields the tool reads are in `contracts/mcp-protocol.json`. The contract check compares them with the protocol file of the pinned bundle once the bundle has the route.
+
+### Changed
+
+- The pinned Tellagen contract bundle is now 2026-12-05.1. It has the `POST /api/v1/answers` route, so the contract check now compares the fields of `tellagen_ask` with it. It also describes the proof rules of a `real_problem` verdict (`claim_proof_v1`), which a client opts in to. This server does not advertise it yet.
 
 ## 0.11.0 - 2026-11-29
 
