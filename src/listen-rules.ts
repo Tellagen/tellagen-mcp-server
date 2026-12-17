@@ -1,11 +1,14 @@
-import { TOOL_CATALOG } from "./tools/catalog.js";
+import { ENABLE_TOOLSET_TOOL, SIGN_IN_TOOL, TOOL_CATALOG } from "./tools/catalog.js";
 
 /**
  * What a run that nobody watches may do.
  *
  * A listened run reads. It may use the Tellagen tools of a diagnosis, the read
  * tools of Grafana and GitHub, and read-only `kubectl` and `gh` commands. It
- * may not change a cluster, a repository, a dashboard or an incident.
+ * may not change a cluster, a repository or a dashboard. In Tellagen it writes
+ * only what a diagnosis writes: its run, its findings and timeline events. A
+ * client that the workspace feed started gets a shorter list: it reads and it
+ * proposes, and it writes nothing else.
  *
  * Everything not on the list is refused, and the client runs in a mode that
  * answers a refusal itself instead of asking a person. This file is the one
@@ -21,6 +24,69 @@ export function tellagenToolNames(): string[] {
   return TOOL_CATALOG.filter(
     (entry) => entry.toolset === "diagnosis" || (entry.toolset === "incidents" && entry.effect === "read"),
   ).map((entry) => entry.name);
+}
+
+/**
+ * The two reads of the `response` set that a client started by the workspace
+ * feed may also call: the proposals of an incident (to tell its own proposal
+ * from another one) and the places a status update can go to. Neither changes
+ * anything.
+ */
+export const FEED_READ_TOOLS: readonly string[] = ["tellagen_list_proposals", "tellagen_get_status_update_share_options"];
+
+/**
+ * The toolsets that the Tellagen server of a feed start lists. The listener
+ * sets TELLAGEN_TOOLSETS to this for a feed start only: a diagnosis run keeps
+ * the default sets, and the propose tools are in `response`.
+ */
+export const FEED_TOOLSETS = "diagnosis,incidents,response";
+
+/**
+ * The Tellagen tools a client started by the workspace feed may call: the reads
+ * of the diagnosis and incidents sets, the two reads above, and the tools that
+ * the catalog marks as propose tools. A proposal changes nothing until a person
+ * accepts it in Tellagen. No other tool that writes is on this list: the client
+ * reads text of alerts and customers with nobody watching, so it cannot add a
+ * timeline entry, write a finding, or take a diagnosis run.
+ */
+export function tellagenFeedToolNames(): string[] {
+  const reads = TOOL_CATALOG.filter(
+    (entry) => entry.effect === "read" && (entry.toolset === "diagnosis" || entry.toolset === "incidents" || FEED_READ_TOOLS.includes(entry.name)),
+  );
+  const proposals = TOOL_CATALOG.filter((entry) => entry.propose === true);
+  return [...reads, ...proposals].map((entry) => entry.name);
+}
+
+/** The names the Tellagen MCP server runs under: its own and the plugin's. */
+const TELLAGEN_SERVER_NAMES: readonly string[] = ["tellagen", "plugin_tellagen_tellagen"];
+
+/** A tool of a Tellagen server under any name: the server part, then the tool. Every tool of the server starts with `tellagen_`. */
+const TELLAGEN_TOOL = /^mcp__([A-Za-z0-9_-]+)__(tellagen_[A-Za-z0-9_-]+)$/;
+
+/**
+ * The Tellagen tools that a client started by the workspace feed is refused by
+ * name: every tool that is not on its list. The client adds the allow rules of
+ * the person's own settings to the list of the listener, and those rules fit a
+ * diagnosis run, which writes. A refusal wins over an allow rule.
+ *
+ * The server can have another name. A rule for another name in the person's
+ * settings stops the listener (`inspectClientSettings`), unless
+ * `extra_allowed_tools` names the same tool. So each server name that
+ * `extra_allowed_tools` uses for a Tellagen tool is covered here too, and so is
+ * a tool there that this version does not know.
+ */
+export function feedDeniedTools(extra: readonly string[] = []): string[] {
+  const allowed = new Set(tellagenFeedToolNames());
+  const refused = [...TOOL_CATALOG.map((entry) => entry.name), ENABLE_TOOLSET_TOOL, SIGN_IN_TOOL].filter((name) => !allowed.has(name));
+  const servers = new Set(TELLAGEN_SERVER_NAMES);
+  const unknown: string[] = [];
+  for (const rule of extra) {
+    const [, server, tool] = TELLAGEN_TOOL.exec(rule) ?? [];
+    if (!server || !tool) continue;
+    servers.add(server);
+    if (!allowed.has(tool)) unknown.push(rule);
+  }
+  return [...new Set([...[...servers].flatMap((server) => refused.map((tool) => mcpToolName(server, tool))), ...unknown])];
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +228,8 @@ export function evaluateTool(
 // What the client is given
 
 export interface ToolOptions {
+  /** True for a client that the workspace feed started: it reads and proposes, and has no tool that writes to a run. */
+  feed?: boolean;
   /** Names of the person's Grafana MCP servers. */
   grafana?: readonly string[];
   /** Names of the person's GitHub MCP servers. */
@@ -179,9 +247,8 @@ export interface ToolOptions {
  */
 export function buildAllowedTools(options: ToolOptions = {}): string[] {
   const rules: string[] = [];
-  // The Tellagen MCP server runs under its own name or under the plugin's.
-  for (const server of ["tellagen", "plugin_tellagen_tellagen"]) {
-    for (const tool of tellagenToolNames()) rules.push(mcpToolName(server, tool));
+  for (const server of TELLAGEN_SERVER_NAMES) {
+    for (const tool of options.feed ? tellagenFeedToolNames() : tellagenToolNames()) rules.push(mcpToolName(server, tool));
   }
   for (const server of options.grafana ?? DEFAULT_MCP_SERVER_NAMES.grafana) {
     for (const tool of GRAFANA_READ_TOOLS) rules.push(mcpToolName(server, tool));
@@ -192,16 +259,18 @@ export function buildAllowedTools(options: ToolOptions = {}): string[] {
   for (const name of options.extra ?? []) {
     if (checkExtraTool(name) === undefined) rules.push(name);
   }
-  return [...new Set(rules)];
+  const refused = new Set(options.feed ? feedDeniedTools(options.extra) : []);
+  return [...new Set(rules)].filter((rule) => !refused.has(rule));
 }
 
 /**
  * A coarse outer layer that refuses, whatever the hook says: a refusal wins
  * over an allowance. It is shorter than the parser on purpose; the parser is
  * the rule, and a test checks that this list never refuses a command the
- * parser allows.
+ * parser allows. For a feed start it also names every Tellagen tool that is
+ * not on the list of a feed start.
  */
-export function buildDeniedTools(): string[] {
+export function buildDeniedTools(options: Pick<ToolOptions, "feed" | "extra"> = {}): string[] {
   return [
     "Bash(*;*)",
     "Bash(*&*)",
@@ -225,6 +294,7 @@ export function buildDeniedTools(): string[] {
     "NotebookEdit",
     "WebFetch",
     "WebSearch",
+    ...(options.feed ? feedDeniedTools(options.extra) : []),
   ];
 }
 

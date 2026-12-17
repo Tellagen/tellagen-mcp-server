@@ -2,6 +2,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TellagenClient } from "../client.js";
 import { formatError } from "../errors.js";
+import {
+  createIdempotencyKey,
+  idempotencyKeySchema,
+  patchWithRevision,
+  replayNotice,
+  revisionOf,
+} from "../revision.js";
 
 /** Fields of an incident that only a person changes. The update tool neither offers nor sends them. */
 const PERSON_ONLY_INCIDENT_FIELDS = new Set([
@@ -111,7 +118,7 @@ export function registerIncidentTools(
     "tellagen_create_incident",
     {
       description:
-        "Create a new incident. Use it only when the user asks for one. Use title for the editable display title, short_title only for the ID and Slack slug, and impact_summary for the separate impact narrative. Returns the created incident with its ID. It does not start an investigation: call tellagen_start_investigation for that.",
+        "Create a new incident. Use it only when the user asks for one. Use title for the editable display title, short_title only for the ID and Slack slug, and impact_summary for the separate impact narrative. Returns the created incident with its ID. A second call with the same input within 24 hours returns the first incident and creates nothing. It does not start an investigation: call tellagen_start_investigation for that.",
       inputSchema: {
         title: z
           .string()
@@ -186,9 +193,10 @@ export function registerIncidentTools(
           .array(z.string())
           .optional()
           .describe("Slack usergroup handles to invite"),
+        idempotency_key: idempotencyKeySchema,
       },
     },
-    async (params) => {
+    async ({ idempotency_key, ...params }) => {
       try {
         const body: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(params)) {
@@ -206,9 +214,14 @@ export function registerIncidentTools(
         if (body.short_title === undefined && params.gist !== undefined) {
           body.short_title = params.gist;
         }
-        const data = await client.post("/api/v1/incidents", body);
+        // A create that timed out and is sent again returns the first
+        // incident instead of a second one with a second Slack channel.
+        const idempotencyKey = idempotency_key ?? createIdempotencyKey("mcp-incident-", body);
+        const data = await client.post("/api/v1/incidents", body, { idempotencyKey });
+        const notice = replayNotice(data, "incident", "incident");
+        const answer = notice && data && typeof data === "object" ? { ...(data as Record<string, unknown>), mcp_notice: notice } : data;
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          content: [{ type: "text" as const, text: JSON.stringify(answer) }],
         };
       } catch (err) {
         return {
@@ -223,7 +236,7 @@ export function registerIncidentTools(
     "tellagen_update_incident",
     {
       description:
-        "Change fields of an existing incident: display title, service, regions, owning team, impact summary, links and key timestamps. Send only the fields to change. Returns the updated incident. It never changes the status, the severity or the customer impact, and never closes or reopens an incident: a person decides those in Tellagen, and a diagnosis key that tries is refused with incident_change_requires_person. Tell the person what you found and let them decide. It cannot delete an incident or record a root cause.",
+        "Change fields of an existing incident: display title, service, regions, owning team, impact summary, links and key timestamps. Send only the fields to change. Returns the updated incident. It never changes the status, the severity or the customer impact, and never closes or reopens an incident: a person decides those in Tellagen. To change the status or the severity, propose it with tellagen_propose_status or tellagen_propose_severity (turn on the response set first), and a person accepts it. For the customer impact, tell the person what you found. It cannot delete an incident or record a root cause.",
       inputSchema: {
         incident_id: z.number().int().positive().describe("Incident ID"),
         title: z
@@ -278,7 +291,14 @@ export function registerIncidentTools(
             body[key] = value;
           }
         }
-        const data = await client.patch(`/api/v1/incidents/${incident_id}`, body);
+        // Tellagen refuses a key's update with no version of the record.
+        const data = await patchWithRevision(
+          client,
+          `/api/v1/incidents/${incident_id}`,
+          `/api/v1/incidents/${incident_id}`,
+          body,
+          revisionOf("incident"),
+        );
         return {
           content: [{ type: "text" as const, text: JSON.stringify(data) }],
         };

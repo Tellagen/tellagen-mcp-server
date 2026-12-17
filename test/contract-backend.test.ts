@@ -128,7 +128,7 @@ describe("contracts/mcp-protocol.json says what the source does", () => {
 
   it("lists every route of the diagnosis path that the source calls, and no other", () => {
     const literals = new Set<string>();
-    for (const match of source.matchAll(/[`"}](\/api\/v1\/(?:auth\/device|auth\/me|settings\/agent\/tool-report|answers|investigations|investigation-runs|incidents\/\$\{[^}]+\}\/(?:findings|investigations\b))[^`"]*)[`"]/g)) {
+    for (const match of source.matchAll(/[`"}](\/api\/v1\/(?:auth\/device|auth\/me|settings\/agent\/tool-report|answers|events|investigations|investigation-runs|incidents\/\$\{[^}]+\}\/(?:findings|investigations\b))[^`"]*)[`"]/g)) {
       literals.add(
         match[1]!
           .replace(/\$\{query\}/g, "")

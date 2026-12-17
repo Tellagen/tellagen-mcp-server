@@ -1,0 +1,26 @@
+{
+  "data": {
+    "incident": {
+      "hidden": false,
+      "id": 42,
+      "reference": "INC-20261210-orders-a07d"
+    },
+    "suggestion": {
+      "decided_by_kind": "person",
+      "id": 5,
+      "kind": "timeline_entry",
+      "source": "agent",
+      "state": "accepted"
+    }
+  },
+  "id": "00000000-0000-0000-0000-000000000000",
+  "occurred_at": "2026-12-10T09:29:00Z",
+  "resource": {
+    "id": 42,
+    "reference": "INC-20261210-orders-a07d",
+    "revision": 7,
+    "type": "incident"
+  },
+  "schema_version": 1,
+  "type": "suggestion.decided"
+}

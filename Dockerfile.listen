@@ -1,0 +1,70 @@
+# The listener as a container: it takes the diagnosis runs that wait in
+# Tellagen and runs each with Claude Code, with no window. `Dockerfile` stays
+# the image of the stdio server. See "Run the listener as a container" in
+# README.md.
+#
+# The image holds no key and no token. The container gets TELLAGEN_API_KEY,
+# TELLAGEN_API_URL and one client credential (ANTHROPIC_API_KEY or
+# CLAUDE_CODE_OAUTH_TOKEN) from its environment.
+
+ARG NODE_IMAGE=node:22-bookworm-slim
+
+FROM node:22 AS builder
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY tsconfig.json ./
+COPY src/ ./src/
+RUN npm run build && npm prune --omit=dev
+
+# kubectl and gh, pinned, each checked against the checksum its project publishes.
+FROM ${NODE_IMAGE} AS tools
+ARG TARGETARCH
+ARG KUBECTL_VERSION=1.37.0
+ARG GH_VERSION=2.98.0
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /tools
+RUN set -eu; \
+  arch="${TARGETARCH:-amd64}"; \
+  curl -fsSLo kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"; \
+  echo "$(curl -fsSL "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl.sha256")  kubectl" | sha256sum -c -; \
+  chmod 0755 kubectl; \
+  gh_tar="gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
+  curl -fsSLO "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${gh_tar}"; \
+  curl -fsSLO "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_checksums.txt"; \
+  grep " ${gh_tar}\$" "gh_${GH_VERSION}_checksums.txt" | sha256sum -c -; \
+  tar -xzf "${gh_tar}"; \
+  mv "gh_${GH_VERSION}_linux_${arch}/bin/gh" gh; \
+  chmod 0755 gh
+
+FROM ${NODE_IMAGE}
+# The client, pinned. Raise it on purpose: the listener proves its shell guard once for each client version.
+ARG CLAUDE_CODE_VERSION=2.1.330
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+  && npm cache clean --force
+COPY --from=tools /tools/kubectl /tools/gh /usr/local/bin/
+
+WORKDIR /app
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/node_modules ./node_modules
+COPY package.json server.json SKILL.md ./
+COPY contracts/ ./contracts/
+COPY listen/mcp.json ./listen/mcp.json
+
+# The only folder the process writes is /data, a volume. HOME is there too, so
+# the caches of kubectl and gh stay in it.
+RUN mkdir -p /data && chown 10001:10001 /data
+VOLUME ["/data"]
+ENV HOME=/data \
+  TELLAGEN_HOME=/data/tellagen \
+  CLAUDE_CONFIG_DIR=/data/claude \
+  TELLAGEN_CREDENTIAL_STORE=file \
+  TELLAGEN_LISTEN_MCP_CONFIG=/app/listen/mcp.json
+USER 10001:10001
+
+# The canary of the first start makes one model call: give it time before the check counts.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
+  CMD ["node", "dist/index.js", "listen", "--healthcheck"]
+ENTRYPOINT ["node", "dist/index.js", "listen"]

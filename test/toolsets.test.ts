@@ -145,10 +145,78 @@ describe("toolsets", () => {
     try {
       const bad = await session.mcp.callTool({ name: ENABLE_TOOLSET_TOOL, arguments: { toolset: "everything" } });
       expect(bad.isError).toBe(true);
-      const hidden = await session.mcp.callTool({ name: "tellagen_post_postmortem", arguments: {} }).catch((err) => ({ isError: true, err }));
+      const hidden = await session.mcp.callTool({ name: "tellagen_promote_finding", arguments: {} }).catch((err) => ({ isError: true, err }));
       expect(hidden.isError).toBe(true);
     } finally {
       await session.close();
+    }
+  });
+
+  it("keeps the response set off by default, and lists its tools when it is turned on", async () => {
+    const responseTools = namesOf("response");
+    expect(responseTools).toEqual([
+      "tellagen_get_incident_brief",
+      "tellagen_add_timeline_entry",
+      "tellagen_add_action_item",
+      "tellagen_add_affected_customer",
+      "tellagen_preview_situation_report",
+      "tellagen_post_situation_report",
+      "tellagen_list_proposals",
+      "tellagen_get_status_update_share_options",
+      "tellagen_propose_severity",
+      "tellagen_propose_status",
+      "tellagen_propose_role",
+      "tellagen_propose_status_update",
+    ]);
+    expect(DEFAULT_TOOLSETS).not.toContain("response");
+    const session = await connect();
+    try {
+      const before = await session.names();
+      for (const name of responseTools) expect(before, name).not.toContain(name);
+      const enable = session.mcp.listTools().then((list) => list.tools.find((tool) => tool.name === ENABLE_TOOLSET_TOOL)!);
+      expect(JSON.stringify((await enable).inputSchema)).toContain("response");
+      expect((await enable).description).toContain("response (Work on an incident outside a diagnosis run");
+      const result = (await session.mcp.callTool({ name: ENABLE_TOOLSET_TOOL, arguments: { toolset: "response" } })) as {
+        content: Array<{ text: string }>;
+      };
+      const body = JSON.parse(result.content[0]!.text);
+      expect(body.added_toolsets).toEqual(["response"]);
+      expect(body.added_tools).toEqual(responseTools);
+      expect(session.listChanged()).toBeGreaterThan(0);
+      const after = await session.names();
+      for (const name of responseTools) expect(after, name).toContain(name);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("lists the response set with --toolsets response, and with diagnosis,incidents,response", async () => {
+    expect(parseToolsets("response")).toEqual(["response"]);
+    expect(parseToolsets("diagnosis,incidents,response")).toEqual(["diagnosis", "incidents", "response"]);
+    const only = await connect(parseToolsets("response"));
+    try {
+      expect(await only.names()).toEqual([...namesOf("response"), ENABLE_TOOLSET_TOOL, SIGN_IN_TOOL]);
+    } finally {
+      await only.close();
+    }
+    const three = await connect(parseToolsets("diagnosis,incidents,response"));
+    try {
+      expect(await three.names()).toEqual([...namesOf("diagnosis"), ...namesOf("incidents"), ...namesOf("response"), ENABLE_TOOLSET_TOOL, SIGN_IN_TOOL]);
+    } finally {
+      await three.close();
+    }
+  });
+
+  it("holds the six tools of the proposals in the response set", () => {
+    for (const name of [
+      "tellagen_list_proposals",
+      "tellagen_get_status_update_share_options",
+      "tellagen_propose_severity",
+      "tellagen_propose_status",
+      "tellagen_propose_role",
+      "tellagen_propose_status_update",
+    ]) {
+      expect(TOOL_CATALOG.find((entry) => entry.name === name)?.toolset, name).toBe("response");
     }
   });
 
@@ -192,7 +260,7 @@ describe("toolsets", () => {
 
   it("marks as read-only only the tools whose name says they read or build", () => {
     for (const entry of TOOL_CATALOG) {
-      const reads = /^tellagen_(get|list|search|build|probe|next)_?/.test(entry.name);
+      const reads = /^tellagen_(get|list|search|build|probe|next|preview)_?/.test(entry.name);
       expect(toolAnnotations(entry).readOnlyHint, entry.name).toBe(reads);
     }
   });

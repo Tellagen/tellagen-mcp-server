@@ -14,6 +14,12 @@ import { checkExtraTool } from "./listen-rules.js";
 export const MAX_RUNS_LIMIT = 3;
 export const DEFAULT_TIMEOUT_MINUTES = 45;
 
+/** The events a listener can follow in the workspace feed. */
+export const FEED_EVENT_NAMES = ["incident.created", "suggestion.decided", "status_update.due"] as const;
+export type FeedEventName = (typeof FEED_EVENT_NAMES)[number];
+export const DEFAULT_FEED_MAX_STARTS_PER_HOUR = 6;
+export const DEFAULT_FEED_TIME_LIMIT_MINUTES = 15;
+
 const serverName = z.string().regex(/^[A-Za-z0-9_-]{1,60}$/, "an MCP server name has letters, digits, - and _ only");
 
 const configSchema = z
@@ -40,6 +46,22 @@ const configSchema = z
     mcp_config_file: z.string().min(1).max(500).optional(),
     /** The model the client uses; the client's own default when left out. */
     model: z.string().regex(/^[A-Za-z0-9._:/-]{1,80}$/).optional(),
+    /**
+     * Follow the workspace feed too: the listener then also starts a client
+     * for an incident that was declared, a proposal that a person decided and
+     * a status update that is due. Left out, the listener takes runs only.
+     */
+    feed: z
+      .object({
+        /** The events that start a client. */
+        events: z.array(z.enum(FEED_EVENT_NAMES)).min(1).max(3),
+        /** The most clients the feed starts in an hour. */
+        max_starts_per_hour: z.number().int().min(1).max(30).default(DEFAULT_FEED_MAX_STARTS_PER_HOUR),
+        /** The time one feed start may take before it is stopped. */
+        time_limit_minutes: z.number().int().min(5).max(60).default(DEFAULT_FEED_TIME_LIMIT_MINUTES),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -82,4 +104,24 @@ export function readListenConfig(home = tellagenHome()): ListenConfig {
     }
   }
   return parsed.data;
+}
+
+/** Names the MCP settings file of the container image. `mcp_config_file` of listen.json wins. */
+export const LISTEN_MCP_CONFIG_ENV = "TELLAGEN_LISTEN_MCP_CONFIG";
+
+/**
+ * The settings with the MCP settings file of the image when listen.json names
+ * none. A fresh container has no client settings, so the client finds the
+ * Tellagen server through this file. A value that is not a file is ignored.
+ */
+export function withImageMcpConfig(config: ListenConfig, env: Record<string, string | undefined> = process.env): ListenConfig {
+  if (config.mcp_config_file) return config;
+  const file = (env[LISTEN_MCP_CONFIG_ENV] ?? "").trim();
+  if (!file || file.length > 500) return config;
+  try {
+    if (!statSync(file).isFile()) return config;
+  } catch {
+    return config;
+  }
+  return { ...config, mcp_config_file: file };
 }

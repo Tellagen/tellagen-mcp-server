@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { listenCommand } from "../src/cli/listen.js";
+import { healthcheck, HEALTHY_POLL_MS, listenCommand } from "../src/cli/listen.js";
 import type { CliIo } from "../src/cli/io.js";
 import { TellagenClient } from "../src/client.js";
+import { CredentialVault, MemoryStore } from "../src/credentials.js";
 import { TellagenAPIError } from "../src/errors.js";
 import {
   acquireLock,
+  buildClientCommand,
   Listener,
   readListenStatus,
   startClientProcess,
@@ -18,7 +20,9 @@ import {
   type RunningProcess,
   type WaitingRun,
 } from "../src/listener.js";
-import { readListenConfig } from "../src/listen-config.js";
+import { readListenConfig, withImageMcpConfig } from "../src/listen-config.js";
+import { NOT_SIGNED_IN_LINE, verifyEnforcement } from "../src/listen-probe.js";
+import { SignInIndex } from "../src/signin-index.js";
 import { parseWrapArgs, runWrapped } from "../src/listen-wrap.js";
 import { jsonResponse } from "./helpers/harness.js";
 
@@ -372,6 +376,25 @@ describe("the listener", () => {
     expect(lines.filter((line) => line.includes("cannot be reached"))).toHaveLength(1);
   });
 
+  it("prints an error message of the network or of Tellagen as one clean line, with no control character", async () => {
+    const dirty = "fetch\u001b[31m failed\r\nFake line\u0007\u009b2J\u202e";
+    queue = [
+      () => {
+        throw new TypeError(dirty);
+      },
+      () => jsonResponse({ code: "bad\u001b[2Jrequest", message: dirty }, 400),
+    ];
+    const listener = make({}, { sleep: async () => undefined });
+    await listener.run();
+    expect(lines).toContain("Tellagen cannot be reached (fetch [31m failed Fake line 2J). Trying again in 5 seconds.");
+    expect(listener.fatal).toBe("Tellagen did not accept the listener request: fetch [31m failed Fake line 2J");
+    queue = [() => jsonResponse({ code: "forbidden\u001b[2J", message: dirty }, 403)];
+    const refused = make();
+    await refused.run();
+    expect(refused.fatal).toBe("Tellagen refused the sign-in (forbidden [2J). fetch [31m failed Fake line 2J Sign in again with: npx @tellagen/mcp-server login");
+    expect(lines.join("")).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
+  });
+
   it("tells the person when the switch is off", async () => {
     queue = [list([], { computer_name: "ann-mac", take_runs_automatically: false }), () => new Promise<Response>(() => undefined)];
     const listener = make();
@@ -670,4 +693,172 @@ exit 0
     expect(out.join("")).toContain("Stopped listening");
     expect(existsSync(join(home, "listen", "listener.lock"))).toBe(false);
   }, 15_000);
+});
+
+describe("the listener in a container", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "tellagen-container-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const ioFor = (env: Record<string, string>, err: string[], out: string[] = []): CliIo => ({
+    env,
+    stdout: (t) => void out.push(t),
+    stderr: (t) => void err.push(t),
+    readStdin: async () => "",
+  });
+
+  const writeStatus = (home: string, status: Record<string, unknown>) => {
+    mkdirSync(join(home, "listen"), { recursive: true });
+    writeFileSync(join(home, "listen", "status.json"), JSON.stringify(status));
+  };
+
+  const status = (pid: number, lastPollAt: string | undefined, current: unknown[] = []) => ({
+    listener: { pid, started_at: "2026-12-09T03:00:00.000Z", client: "claude", working_folder: "/data/work", max_runs: 1, computer: "runner-test" },
+    current,
+    recent: [],
+    ...(lastPollAt ? { last_poll_at: lastPollAt } : {}),
+  });
+
+  it("writes last_poll_at after an empty answer of Tellagen", async () => {
+    const home = join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    let answered = false;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      if (answered) return new Promise<Response>(() => undefined);
+      answered = true;
+      return jsonResponse({ runs: [], listener: { computer_name: "runner-test", take_runs_automatically: true } });
+    });
+    try {
+      const client = new TellagenClient({ apiUrl: API, apiKey: KEY });
+      const listener = new Listener({ client, config: readListenConfig(home), cwd: dir, home, out: () => undefined, startProcess: new FakeClient().start, guardScript: "/opt/tellagen/dist/index.js", restMs: 5 });
+      const done = listener.run();
+      await vi.waitFor(() => expect(readListenStatus(home)?.last_poll_at).toBeTruthy());
+      expect(Date.now() - Date.parse(readListenStatus(home)!.last_poll_at!)).toBeLessThan(5_000);
+      listener.stop();
+      await done;
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("is healthy with a live process and a poll 30 seconds ago, and not with an old poll, a dead process or no status", () => {
+    const now = Date.parse("2026-12-09T03:30:00.000Z");
+    const home = join(dir, "home");
+    const err: string[] = [];
+    const io = ioFor({}, err);
+
+    expect(healthcheck(io, home, now)).toBe(1);
+    expect(err.pop()).toContain("no status");
+
+    writeStatus(home, status(process.pid, new Date(now - 30_000).toISOString()));
+    expect(healthcheck(io, home, now)).toBe(0);
+
+    writeStatus(home, status(process.pid, new Date(now - 120_000).toISOString()));
+    expect(healthcheck(io, home, now)).toBe(1);
+    expect(err.pop()).toContain(`${HEALTHY_POLL_MS / 1000} seconds`);
+
+    writeStatus(home, status(2_147_483_646, new Date(now - 30_000).toISOString()));
+    expect(healthcheck(io, home, now)).toBe(1);
+    expect(err.pop()).toContain("not running");
+
+    // A listener that runs as many runs as it may does not ask for more.
+    writeStatus(home, status(process.pid, new Date(now - 600_000).toISOString(), [{ run_id: "run-1", started_at: "2026-12-09T03:20:00.000Z", log: "/data/x.log" }]));
+    expect(healthcheck(io, home, now)).toBe(0);
+  });
+
+  it("answers --healthcheck with no network call and no client", async () => {
+    const home = join(dir, "home");
+    writeStatus(home, status(process.pid, new Date(Date.now() - 10_000).toISOString()));
+    const spy = vi.spyOn(globalThis, "fetch");
+    const err: string[] = [];
+    try {
+      const code = await listenCommand(["--healthcheck"], ioFor({ TELLAGEN_HOME: home }, err), { signals: false, clientVersion: async () => { throw new Error("no client"); } });
+      expect(code).toBe(0);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+    const help: string[] = [];
+    expect(await listenCommand(["--help"], ioFor({ TELLAGEN_HOME: home }, help), {})).toBe(0);
+    expect(help.join("")).toContain("--healthcheck");
+  });
+
+  it("uses the MCP file of the image when listen.json names none, and the setting wins", () => {
+    const image = join(dir, "mcp.json");
+    writeFileSync(image, JSON.stringify({ mcpServers: { tellagen: { command: "node", args: ["/app/dist/index.js"] } } }));
+    const home = join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    const env = { TELLAGEN_LISTEN_MCP_CONFIG: image };
+
+    const fromImage = withImageMcpConfig(readListenConfig(home), env);
+    expect(fromImage.mcp_config_file).toBe(image);
+    const args = buildClientCommand(fromImage, "run-1", dir, { nodePath: process.execPath, scriptPath: "/opt/tellagen/dist/index.js" }).args;
+    expect(args[args.indexOf("--mcp-config") + 1]).toBe(image);
+
+    const own = join(dir, "own.json");
+    writeFileSync(own, "{}");
+    writeFileSync(join(home, "listen.json"), JSON.stringify({ mcp_config_file: own }));
+    expect(withImageMcpConfig(readListenConfig(home), env).mcp_config_file).toBe(own);
+
+    rmSync(join(home, "listen.json"));
+    expect(withImageMcpConfig(readListenConfig(home), { TELLAGEN_LISTEN_MCP_CONFIG: join(dir, "missing.json") }).mcp_config_file).toBeUndefined();
+    expect(withImageMcpConfig(readListenConfig(home), {}).mcp_config_file).toBeUndefined();
+  });
+
+  it("exits with 1 with no key and no sign-in, and prints no key", async () => {
+    const err: string[] = [];
+    const out: string[] = [];
+    const vault = new CredentialVault(new MemoryStore("macos-keychain"), new MemoryStore("file"), false);
+    const code = await listenCommand([], ioFor({ TELLAGEN_HOME: join(dir, "home"), TELLAGEN_STATE_DIR: join(dir, "state") }, err, out), {
+      signals: false,
+      settingsHome: join(dir, "none"),
+      vault,
+      index: new SignInIndex(join(dir, "home")),
+      clientVersion: async () => "9.9.9",
+    });
+    expect(code).toBe(1);
+    expect(err.join("")).toContain("Sign in first");
+    expect(`${err.join("")}${out.join("")}`).not.toContain(KEY);
+  });
+
+  it("marks a canary whose client is not signed in, and only that one", async () => {
+    const guard = join(dir, "index.js");
+    writeFileSync(guard, "// guard");
+    const probe = (stdout: string) =>
+      verifyEnforcement({
+        home: dir,
+        command: { command: "claude", args: ["-p"] },
+        cwd: dir,
+        clientVersion: "9.9.9",
+        guardScript: guard,
+        hookBlockers: () => [],
+        run: async () => ({ code: 1, stdout, stderr: "", missing: false, timedOut: false }),
+      });
+    const signedOut = await probe("Not logged in · Please run /login");
+    expect(signedOut).toMatchObject({ ok: false, signedOut: true });
+    const other = await probe("Error: something else broke");
+    expect(other.ok).toBe(false);
+    expect(other).not.toHaveProperty("signedOut");
+  });
+
+  it("says how a container signs the client in when the canary was not signed in", async () => {
+    const err: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Promise<Response>(() => undefined));
+    try {
+      const code = await listenCommand([], ioFor({ TELLAGEN_HOME: join(dir, "home"), TELLAGEN_API_URL: API, TELLAGEN_API_KEY: KEY, TELLAGEN_STATE_DIR: join(dir, "state") }, err), {
+        signals: false,
+        settingsHome: join(dir, "none"),
+        clientVersion: async () => "9.9.9",
+        verify: async () => ({ ok: false, reason: "Could not prove that the shell guard is active. The client said: \"Not logged in · Please run /login\"", signedOut: true }),
+        listener: { guardScript: "/opt/tellagen/dist/index.js" },
+      });
+      expect(code).toBe(1);
+      expect(err.join("")).toContain(NOT_SIGNED_IN_LINE);
+      expect(err.join("")).not.toContain(KEY);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

@@ -216,12 +216,13 @@ describe("the settings a person can make", () => {
     expect(readConfig({ TELLAGEN_TOOLSETS: "diagnosis, timeline" }, []).toolsets).toEqual(["diagnosis", "timeline"]);
     expect(readConfig({ TELLAGEN_TOOLSETS: "diagnosis" }, ["--toolsets", "all"]).toolsets).toBe("all");
     expect(readConfig({}, ["--toolsets=postmortem"]).toolsets).toEqual(["postmortem"]);
+    expect(readConfig({}, ["--toolsets", "diagnosis,incidents,response"]).toolsets).toEqual(["diagnosis", "incidents", "response"]);
   });
 
   it("keeps the default toolsets and warns when a toolset name is unknown", () => {
     const config = readConfig({ TELLAGEN_TOOLSETS: "diagnosis,everything" }, []);
     expect(config.toolsets).toEqual(["diagnosis", "incidents"]);
     expect(config.warnings[0]).toContain('Unknown toolset "everything"');
-    expect(config.warnings[0]).toContain("diagnosis, incidents, timeline, postmortem, settings");
+    expect(config.warnings[0]).toContain("diagnosis, incidents, timeline, postmortem, response, settings");
   });
 });

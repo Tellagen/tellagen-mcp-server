@@ -1531,6 +1531,8 @@ const WARNING_ADVICE: Record<string, string> = {
   fix_option_dropped: "an option was removed: check the limits, the enum values, the title, the reason for a state that is not offered and that it names at most one valid target",
   fix_option_recommends_when_not_sure: "when the verdict is not_sure, recommend nothing",
   change_step_without_runbook: "never write a deploy, rollback, restart, scale, flag or purge step yourself: a verify command is read-only, and a rollback names only its target unless a runbook step of a person is shown at pickup",
+  fix_workflow_removed:
+    "this server does not advertise fix_workflow_v1, so leave workflow out of a fix option: the option stays as a plain action",
   cause_without_runtime_evidence: "a cause that rests only on code or documents needs a runtime source (metrics, logs, a CI run or a deployment) or it is shown as a leading hypothesis",
   empty_result_link_dropped: "a link to a query that returned nothing is dropped: say in the claim that nothing was found, or cite a query that returned data",
   step_names_fix_not_cause: "a step names the fix, not the cause: state what broke and why",

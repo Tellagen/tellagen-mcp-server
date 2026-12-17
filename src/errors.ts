@@ -1,5 +1,11 @@
 /** Structured error from the Tellagen API. */
 export class TellagenAPIError extends Error {
+  /**
+   * The toolsets that were on when the call failed. The client sets it, so a
+   * hint can say whether a tool of an off set must be turned on first.
+   */
+  toolsetsOn?: readonly string[];
+
   constructor(
     public readonly status: number,
     public readonly code: string,
@@ -36,6 +42,19 @@ export class NoActiveRunError extends Error {
   }
 }
 
+/**
+ * Text of an error that a person reads in a terminal, as one line: no control
+ * character, no line break and no mark that turns the direction of the text.
+ */
+export function plainLine(text: string, max: number): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
 function fieldPath(value: unknown): string {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160) : "";
 }
@@ -62,20 +81,133 @@ export function fieldErrorHint(err: TellagenAPIError): string | undefined {
   return undefined;
 }
 
+/** The route that Tellagen names to propose a change that a person decides. */
+type ProposeWith = { method: string; path: string; kind?: string };
+
+/** The details object of a refusal, in either shape of an error body. */
+function detailsOf(err: TellagenAPIError): Record<string, unknown> {
+  const nested = err.payload?.error_detail as { details?: unknown } | undefined;
+  const details = err.payload?.details ?? nested?.details;
+  return details && typeof details === "object" && !Array.isArray(details) ? (details as Record<string, unknown>) : {};
+}
+
+function proposeWith(err: TellagenAPIError): ProposeWith | undefined {
+  const route = detailsOf(err).propose_with as Partial<ProposeWith> | undefined;
+  if (!route || typeof route.method !== "string" || typeof route.path !== "string") return undefined;
+  if (!/^[A-Z]{3,7}$/.test(route.method) || !/^\/api\/v1\/[A-Za-z0-9_\-{}/]{1,200}$/.test(route.path)) return undefined;
+  const kind = typeof route.kind === "string" && /^[a-z_]{1,40}$/.test(route.kind) ? route.kind : undefined;
+  return { method: route.method, path: route.path, ...(kind ? { kind } : {}) };
+}
+
+/** The tool that proposes each kind of proposal. */
+const PROPOSE_TOOL_BY_KIND: Readonly<Record<string, string>> = {
+  severity: "tellagen_propose_severity",
+  status: "tellagen_propose_status",
+  roles: "tellagen_propose_role",
+  status_update: "tellagen_propose_status_update",
+};
+
+/** The sentence that turns on the toolset of the propose tools, when it is off. */
+function enableResponseSentence(err: TellagenAPIError): string {
+  return err.toolsetsOn?.includes("response") ? "" : " First call tellagen_enable_toolset with response.";
+}
+
+const A_PERSON_DECLARES =
+  "A person declares the incident in Tellagen. There is nothing to propose. Do not look for another way to make the change. Tell the person what you found.";
+
+const SOMEONE_ELSE_DECIDES =
+  "A person decides this in Tellagen. Do not retry it, and do not look for another way to make the change.";
+
 /**
- * Tellagen refuses a diagnosis key that closes, reopens or changes the
- * severity, the status or the customer impact of an incident. Say what to do
- * instead, in plain words, so the model does not try another way.
+ * Tellagen refuses a key that makes a decision that a person makes: closing,
+ * reopening, the severity, the roles, a root cause, a fix. It also refuses a
+ * key on a route for a signed-in person. Say what to do instead, in plain
+ * words, so the model does not try another way: name the tool that proposes
+ * the change, or say that there is nothing to propose.
  */
 function personOnlyHint(err: TellagenAPIError): string | undefined {
-  if (err.code !== "incident_change_requires_person") return undefined;
-  return "Closing, reopening and changing the status, the severity or the customer impact of an incident is a person's decision in Tellagen. Do not retry it, and do not look for another way to make the change. Tell the person what you found and what you would change, and let them do it.";
+  if (err.code === "incident_change_requires_person") {
+    // The shape of an older Tellagen: it names no kind. The status and the severity can be proposed.
+    return `A person decides this in Tellagen. Use tellagen_propose_status for the status or tellagen_propose_severity for the severity to propose it. Do not retry it, and do not look for another way to make the change. The customer impact has no proposal: tell the person what you found.${enableResponseSentence(err)}`;
+  }
+  if (err.code === "requires_person") {
+    // No agent key declares an incident, and there is no proposal for it: say so plainly, whatever route the refusal names.
+    if (detailsOf(err).decision === "declare" || proposeWith(err)?.kind === "declaration") return A_PERSON_DECLARES;
+    const route = proposeWith(err);
+    if (!route) {
+      return "Only a person does this in Tellagen. There is nothing to propose. Tell the person what you found.";
+    }
+    const tool = route.kind ? PROPOSE_TOOL_BY_KIND[route.kind] : undefined;
+    if (tool) {
+      return `A person decides this in Tellagen. Use ${tool} to propose it. Do not look for another way to make the change.${enableResponseSentence(err)}`;
+    }
+    return `${SOMEONE_ELSE_DECIDES} Propose the change with ${route.method} ${route.path}${route.kind ? ` and the kind "${route.kind}"` : ""}, and say what you found. A person then decides.`;
+  }
+  if (err.code === "session_only") {
+    return "Only a person who is signed in to Tellagen can do this. An API key cannot. Do not retry it. Tell the person what you would do, and let them do it in Tellagen.";
+  }
+  return undefined;
+}
+
+/** The revision a 409 incident_changed names, when it is a whole number. */
+function currentRevision(err: TellagenAPIError): number | undefined {
+  const revision = detailsOf(err).current_revision;
+  return typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0 ? revision : undefined;
+}
+
+/** Whole seconds that Tellagen asked the caller to wait, from the Retry-After header or the body. */
+function retryAfterSeconds(err: TellagenAPIError): number | undefined {
+  const seconds = err.payload?.retry_after_seconds;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : undefined;
+}
+
+/** Plain hints for the refusals of the agent platform: the response tools and the proposals. */
+function agentPlatformHint(err: TellagenAPIError): string | undefined {
+  switch (err.code) {
+    case "agent_platform_disabled":
+      return "This workspace has no agent tools turned on. Ask an admin.";
+    case "agent_key_required":
+      return "This tool needs an agent key. An admin makes one in Settings.";
+    case "situation_report_too_soon": {
+      const seconds = retryAfterSeconds(err);
+      return `The situation report was updated a moment ago. Do not call again for ${seconds === undefined ? "at least 60" : seconds} seconds.`;
+    }
+    case "incident_has_no_slack_channel":
+      return "This incident has no Slack channel, so there is nowhere to post the situation report. Read it with tellagen_preview_situation_report and tell the person.";
+    case "agent_ticket_is_quiet":
+      return "This ticket is a quiet ticket of an alert, not an incident. Write nothing to it. A person declares the incident in Tellagen.";
+    case "incident_changed": {
+      const revision = currentRevision(err);
+      return `The incident changed after you read it. Read the brief again, check that the proposal still makes sense, and propose with the new revision${revision === undefined ? "" : ` (${revision})`}.`;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * What to do after Tellagen refused a write because of the version of the
+ * record or because of the idempotency key, in plain words.
+ */
+const WRITE_GUARD_HINTS: Record<string, string> = {
+  precondition_required: "This server did not send the version of the record. Update the Tellagen MCP server.",
+  precondition_failed:
+    "The record changed while you were writing. Read it again, check that your change still applies, and send the tool call again.",
+  idempotency_in_progress:
+    "The first call with this input is still running. Wait a second and read the record before you send the call again.",
+  idempotency_outcome_unknown:
+    "Tellagen cannot tell whether the first call created the record. Read the incident list or the timeline before you create it again.",
+  idempotency_key_reused: "This idempotency_key was used for a different input. Send a new key.",
+};
+
+export function writeGuardHint(err: TellagenAPIError): string | undefined {
+  return Object.prototype.hasOwnProperty.call(WRITE_GUARD_HINTS, err.code) ? WRITE_GUARD_HINTS[err.code] : undefined;
 }
 
 /** Format an API error into a user-friendly MCP tool error response. */
 export function formatError(err: unknown): string {
   if (err instanceof TellagenAPIError) {
-    const hint = fieldErrorHint(err) ?? personOnlyHint(err);
+    const hint = fieldErrorHint(err) ?? personOnlyHint(err) ?? agentPlatformHint(err) ?? writeGuardHint(err);
     return JSON.stringify({
       ...(err.payload ?? {}),
       error: true,

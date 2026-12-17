@@ -26,6 +26,8 @@ import { registerContextTools } from "./context.js";
 import { registerDatasourceTools } from "./datasources.js";
 import { registerDiagnosticTools } from "./diagnostics.js";
 import { registerPostmortemRunbookTools } from "./postmortem-runbooks.js";
+import { registerResponseTools } from "./response.js";
+import { registerProposalTools } from "./proposals.js";
 import { registerFigureTools } from "./figures.js";
 import { registerFixOptionTools } from "./fix-options.js";
 import { registerSourceLinkTools } from "./source-links.js";
@@ -99,6 +101,8 @@ export function registerAllTools(
   registerDatasourceTools(collector, client);
   registerDiagnosticTools(collector, client);
   registerPostmortemRunbookTools(collector, client);
+  registerResponseTools(collector, client);
+  registerProposalTools(collector, client);
   registerFigureTools(collector, client);
   registerFixOptionTools(collector);
   registerSourceLinkTools(collector, client);

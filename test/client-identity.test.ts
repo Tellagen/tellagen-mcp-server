@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TellagenClient } from "../src/client.js";
 import {
   cleanIdentityValue,
+  COMPUTER_NAME_ENV,
+  computerName,
   identityFromClientInfo,
   legacyClientName,
   pluginVersion,
@@ -16,6 +18,22 @@ import { createToolHarness, jsonResponse } from "./helpers/harness.js";
 
 const sentHeaders = (call: unknown[]) => (call[1] as RequestInit).headers as Record<string, string>;
 const sentBody = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
+
+describe("the computer name", () => {
+  it("takes TELLAGEN_COMPUTER_NAME over the host name, cleaned and cut at 120 characters", () => {
+    expect(COMPUTER_NAME_ENV).toBe("TELLAGEN_COMPUTER_NAME");
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "runner-prod-eu" }, () => "pod-7f9c")).toBe("runner-prod-eu");
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "  runner\n\tprod\u0007eu " }, () => "pod-7f9c")).toBe("runner prod eu");
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "r".repeat(300) }, () => "pod-7f9c")).toHaveLength(120);
+  });
+
+  it("falls back to the host name for an empty or missing value", () => {
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "" }, () => "pod-7f9c")).toBe("pod-7f9c");
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "   " }, () => "pod-7f9c")).toBe("pod-7f9c");
+    expect(computerName({}, () => "pod-7f9c")).toBe("pod-7f9c");
+    expect(computerName({}, () => { throw new Error("no host"); })).toBe("");
+  });
+});
 
 describe("the client identity from the handshake", () => {
   it("gives a known client its readable name and keeps the version", () => {

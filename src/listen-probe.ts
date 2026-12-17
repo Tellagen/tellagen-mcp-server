@@ -40,7 +40,14 @@ interface Verified {
   verified_at: string;
 }
 
-export type Enforcement = { ok: true; fromCache: boolean } | { ok: false; reason: string };
+/** What a client prints when it is not signed in. */
+export const NOT_SIGNED_IN = /not logged in|please log ?in|\/login|unauthori[sz]ed|authenticat|invalid api key|oauth|credit balance|sign in/i;
+
+/** The line of a listener whose client is not signed in. A container has no browser, so the credential comes from a variable. */
+export const NOT_SIGNED_IN_LINE = "The client is not signed in. Set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN for the container.";
+
+/** `signedOut` says that the client printed that it is not signed in. */
+export type Enforcement = { ok: true; fromCache: boolean } | { ok: false; reason: string; signedOut?: boolean };
 
 function cachePath(home: string): string {
   return join(home, "listen", "enforcement.json");
@@ -264,7 +271,8 @@ export async function verifyEnforcement(deps: ProbeDeps): Promise<Enforcement> {
       if (entries.length > 0) return { ok: false, reason: head };
       const blockers = (deps.hookBlockers ?? findHookBlockers)(deps.cwd);
       const { detail, fix } = explainClientResult(result, deps.command.command, blockers);
-      return { ok: false, reason: `${head}\n${detail}\nTo fix it: ${fix}` };
+      const signedOut = !result.timedOut && NOT_SIGNED_IN.test(`${result.stderr}\n${result.stdout}`);
+      return { ok: false, reason: `${head}\n${detail}\nTo fix it: ${fix}`, ...(signedOut ? { signedOut: true } : {}) };
     }
   } finally {
     rmSync(log, { force: true });

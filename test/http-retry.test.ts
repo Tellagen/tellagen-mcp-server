@@ -123,6 +123,28 @@ describe("timeouts and retries of Tellagen calls", () => {
     expect(keys).toEqual(["mcp-finding-abc", "mcp-finding-abc"]);
   });
 
+  it("repeats tellagen_create_incident after a 503 with the same idempotency key", async () => {
+    const harness = createToolHarness();
+    fetchSpy.mockResolvedValueOnce(status(503)).mockResolvedValueOnce(jsonResponse({ incident: { id: 99 } }, 201));
+    const result = await harness.callTool("tellagen_create_incident", { title: "Checkout errors" });
+    expect(result.isError).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const keys = fetchSpy.mock.calls.map((call) => ((call[1] as RequestInit).headers as Record<string, string>)["Idempotency-Key"]);
+    expect(keys[0]).toMatch(/^mcp-incident-[0-9a-f]{48}$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("repeats tellagen_post_timeline_event after a network error with the same idempotency key", async () => {
+    const harness = createToolHarness();
+    fetchSpy.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(jsonResponse({ event: { id: 7 } }, 201));
+    const result = await harness.callTool("tellagen_post_timeline_event", { incident_id: 42, title: "Rollback", body: "Rolled back." });
+    expect(result.isError).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const keys = fetchSpy.mock.calls.map((call) => ((call[1] as RequestInit).headers as Record<string, string>)["Idempotency-Key"]);
+    expect(keys[0]).toMatch(/^mcp-timeline-[0-9a-f]{48}$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
   it("ends an attempt after the time limit and says what happened, without a second write", async () => {
     httpDefaults.timeoutMs = 20;
     fetchSpy.mockImplementation(

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "tellagen": {
+      "command": "node",
+      "args": ["/app/dist/index.js"],
+      "env": {
+        "TELLAGEN_TOOLSETS": "${TELLAGEN_TOOLSETS:-diagnosis,incidents}"
+      }
+    }
+  }
+}

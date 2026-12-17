@@ -1,8 +1,8 @@
 {
   "upstream_repository": "https://github.com/tellagen/tellagen",
-  "upstream_commit": "cb5086a3e6b8670af5a481737f118dfb06674bf0",
+  "upstream_commit": "90fc2cf30f4c5844ef531107217d58d7adf689eb",
   "upstream_worktree_dirty": false,
-  "contract_version": "2026-12-05.1",
-  "bundle_sha256": "1288e2df504c10a345463dc53049eb1a74c053effb9d419536f5b496a24423c7",
+  "contract_version": "2026-12-10.1",
+  "bundle_sha256": "4b13d747cb988fc2bc2784b5281a9ab3cd62b2573c258da35d558dd7e96db021",
   "bundle_path": "contracts/runbooks"
 }

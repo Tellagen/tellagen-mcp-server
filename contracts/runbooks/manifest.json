@@ -1,6 +1,6 @@
 {
-  "contract_version": "2026-12-05.1",
-  "bundle_sha256": "1288e2df504c10a345463dc53049eb1a74c053effb9d419536f5b496a24423c7",
+  "contract_version": "2026-12-10.1",
+  "bundle_sha256": "4b13d747cb988fc2bc2784b5281a9ab3cd62b2573c258da35d558dd7e96db021",
   "bundle_digest_algorithm": "sha256(sorted(path + NUL + file_sha256 + LF))",
   "files": [
     {
@@ -25,8 +25,8 @@
     },
     {
       "path": "v2/client-protocol.json",
-      "sha256": "af4a48662fb1c0d3ff3b6f4e7cc0cba4aab93e57fbb96508c4481943a2a00570",
-      "bytes": 45073
+      "sha256": "4f23baec28b601598ec6acf4539ae35e8de807e02a4520780db43830efeb9314",
+      "bytes": 47269
     },
     {
       "path": "v2/client-writes.guidance.json",
@@ -44,9 +44,14 @@
       "bytes": 1246
     },
     {
+      "path": "v2/context-pages.guidance.json",
+      "sha256": "d71dd92c346f4ba544ae6ba9898b25a1194c412960a7eabc38da0cb7a4912547",
+      "bytes": 3337
+    },
+    {
       "path": "v2/fix-options.guidance.json",
-      "sha256": "fe6d288de188092efcf5930658fa0363ac30658c4c865186172af59063891dbb",
-      "bytes": 8502
+      "sha256": "f390c7ed680d4b33a1de6ab789a61d2feb6af593472c54822f370efcb5efee3a",
+      "bytes": 12179
     },
     {
       "path": "v2/fixtures/filesystem-pressure.json",
@@ -85,8 +90,8 @@
     },
     {
       "path": "v2/result-summary.guidance.json",
-      "sha256": "429ce60135c21e18b79a920bd97bca9d2250741c300587f652947348eeb9a9ba",
-      "bytes": 16292
+      "sha256": "80bc6a1c562842ccdc4555c32a7865bcb68e6fc362b6aa332a8a1b878e1f4943",
+      "bytes": 17421
     },
     {
       "path": "v2/runbook-definition.schema.json",

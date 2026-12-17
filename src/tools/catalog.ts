@@ -4,7 +4,7 @@
  * client can cache the list.
  */
 
-export const TOOLSETS = ["diagnosis", "incidents", "timeline", "postmortem", "settings"] as const;
+export const TOOLSETS = ["diagnosis", "incidents", "timeline", "postmortem", "response", "settings"] as const;
 export type Toolset = (typeof TOOLSETS)[number];
 
 /** The toolsets that are on when a person chooses nothing. */
@@ -16,7 +16,9 @@ export const TOOLSET_SUMMARY: Record<Toolset, string> = {
   incidents:
     "Read and edit incidents, services, impact and affected customers, search, ask a question, start a run, and read an incident's runs and findings.",
   timeline: "Read and edit timeline events and comments, and promote a finding to the timeline.",
-  postmortem: "Postmortem revision proposals, legacy postmortem imports and runbook candidates from a postmortem.",
+  postmortem: "Postmortem revision proposals and runbook candidates from a postmortem.",
+  response:
+    "Work on an incident outside a diagnosis run: read the incident brief, add a timeline entry, an action item or an affected customer, and keep the situation report in the incident channel up to date. It also holds the proposals for a decision that a person makes.",
   settings:
     "Setup checks (data source probe, MCP tool check sessions) and run inspection (trace steps, matched runbooks, waivers, scope).",
 };
@@ -36,6 +38,12 @@ export interface ToolCatalogEntry {
   idempotent?: boolean;
   /** The tool reaches a system other than Tellagen (a Grafana health check, an image URL). */
   openWorld?: boolean;
+  /**
+   * The tool only proposes a change. A person accepts it in Tellagen, so it
+   * changes nothing until then. A client that the workspace feed started may
+   * call it, and no other tool that writes.
+   */
+  propose?: true;
 }
 
 export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
@@ -88,10 +96,21 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   // postmortem
   { name: "tellagen_get_postmortem_revision_request", toolset: "postmortem", effect: "read" },
   { name: "tellagen_submit_postmortem_revision_proposal", toolset: "postmortem", effect: "add" },
-  { name: "tellagen_post_postmortem", toolset: "postmortem", effect: "add" },
-  { name: "tellagen_update_postmortem", toolset: "postmortem", effect: "add" },
   { name: "tellagen_get_postmortem_analysis_request", toolset: "postmortem", effect: "read" },
   { name: "tellagen_submit_postmortem_runbook_candidates", toolset: "postmortem", effect: "add" },
+  // response
+  { name: "tellagen_get_incident_brief", toolset: "response", effect: "read" },
+  { name: "tellagen_add_timeline_entry", toolset: "response", effect: "add", idempotent: true },
+  { name: "tellagen_add_action_item", toolset: "response", effect: "add" },
+  { name: "tellagen_add_affected_customer", toolset: "response", effect: "add" },
+  { name: "tellagen_preview_situation_report", toolset: "response", effect: "read" },
+  { name: "tellagen_post_situation_report", toolset: "response", effect: "change", idempotent: true },
+  { name: "tellagen_list_proposals", toolset: "response", effect: "read" },
+  { name: "tellagen_get_status_update_share_options", toolset: "response", effect: "read" },
+  { name: "tellagen_propose_severity", toolset: "response", effect: "add", idempotent: true, propose: true },
+  { name: "tellagen_propose_status", toolset: "response", effect: "add", idempotent: true, propose: true },
+  { name: "tellagen_propose_role", toolset: "response", effect: "add", idempotent: true, propose: true },
+  { name: "tellagen_propose_status_update", toolset: "response", effect: "add", idempotent: true, propose: true },
   // settings
   { name: "tellagen_probe_datasource", toolset: "settings", effect: "read", openWorld: true },
   { name: "tellagen_get_diagnostic_session", toolset: "settings", effect: "read" },

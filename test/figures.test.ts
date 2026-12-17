@@ -301,6 +301,8 @@ describe("timeline tools carry blocks", () => {
         calls.push({ method: "PATCH", path, body });
         return { id: 1 };
       }),
+      // The update tool reads the event first for its version.
+      get: vi.fn(async () => ({ event: { id: 9, revision: 2 } })),
     } as unknown as TellagenClient;
     const tools = new Map<string, { config: { inputSchema: Record<string, z.ZodTypeAny> }; handler: (i: Record<string, unknown>) => Promise<unknown> }>();
     const server = {
