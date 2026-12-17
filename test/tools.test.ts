@@ -189,204 +189,6 @@ describe("Tool integration via client", () => {
   });
 
   describe("timeline MCP tools", () => {
-    it("tellagen_post_postmortem imports an immutable LLM version with source metadata", async () => {
-      const harness = createToolHarness();
-
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            version: {
-              id: 300,
-              version_label: "1",
-              version_kind: "llm",
-              title: "Postmortem: INC-42",
-            },
-            created: true,
-          }),
-          { status: 201 },
-        ),
-      );
-
-      const result = await harness.callTool("tellagen_post_postmortem", {
-        incident_id: 42,
-        submission_id: "11111111-1111-4111-8111-111111111111",
-        title: "Postmortem: INC-42",
-        markdown: "# Postmortem: INC-42\n\n## Summary\nClean body.",
-        source_bundle_id: "pm-src-42-a1b2",
-        included_evidence_ids: ["incident:42", "timeline:200"],
-        excluded_evidence_ids: ["timeline:201"],
-        reviewer_comments: "Tighten impact wording.",
-      });
-
-      expect(JSON.parse(result.content[0].text)).toEqual({
-        version: {
-          id: 300,
-          version_label: "1",
-          version_kind: "llm",
-          title: "Postmortem: INC-42",
-        },
-        created: true,
-      });
-
-      const request = fetchSpy.mock.calls[0][1] as RequestInit;
-      const body = JSON.parse(String(request.body));
-
-      expect(fetchSpy).toHaveBeenCalledWith(
-        "https://test.api.tellagen.com/api/v1/incidents/42/postmortem/versions/import",
-        expect.objectContaining({ method: "POST" }),
-      );
-      expect(body).toEqual({
-        submission_id: "11111111-1111-4111-8111-111111111111",
-        title: "Postmortem: INC-42",
-        markdown: "# Postmortem: INC-42\n\n## Summary\nClean body.",
-        source_bundle_id: "pm-src-42-a1b2",
-        included_evidence_ids: ["incident:42", "timeline:200"],
-        excluded_evidence_ids: ["timeline:201"],
-        reviewer_comments: "Tighten impact wording.",
-      });
-    });
-
-    it("tellagen_update_postmortem imports the next LLM version and anchors candidates to it", async () => {
-      const harness = createToolHarness();
-
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            draft_version: {
-              id: 301,
-              version_label: "4.1",
-              version_kind: "draft",
-            },
-            version: {
-              id: 302,
-              version_label: "5",
-              version_kind: "llm",
-              title: "Postmortem: INC-42",
-            },
-            created: true,
-          }),
-          { status: 201 },
-        ),
-      );
-
-      const result = await harness.callTool("tellagen_update_postmortem", {
-        incident_id: 42,
-        postmortem_version_id: 300,
-        submission_id: "22222222-2222-4222-8222-222222222222",
-        title: "Postmortem: INC-42",
-        markdown: "# Postmortem: INC-42\n\n## Summary\nRevised body.",
-        source_bundle_id: "pm-src-42-a1b2",
-        included_evidence_ids: ["incident:42", "timeline:200"],
-        excluded_evidence_ids: [],
-        reviewer_comments: "Clarify root cause.",
-        expected_draft_fingerprint:
-          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      });
-
-      expect(JSON.parse(result.content[0].text)).toEqual({
-        draft_version: {
-          id: 301,
-          version_label: "4.1",
-          version_kind: "draft",
-        },
-        version: {
-          id: 302,
-          version_label: "5",
-          version_kind: "llm",
-          title: "Postmortem: INC-42",
-        },
-        created: true,
-      });
-
-      const request = fetchSpy.mock.calls[0][1] as RequestInit;
-      const body = JSON.parse(String(request.body));
-
-      expect(fetchSpy).toHaveBeenCalledWith(
-        "https://test.api.tellagen.com/api/v1/incidents/42/postmortem/versions/import",
-        expect.objectContaining({ method: "POST" }),
-      );
-      expect(body).toEqual({
-        submission_id: "22222222-2222-4222-8222-222222222222",
-        expected_version_id: 300,
-        title: "Postmortem: INC-42",
-        markdown: "# Postmortem: INC-42\n\n## Summary\nRevised body.",
-        source_bundle_id: "pm-src-42-a1b2",
-        included_evidence_ids: ["incident:42", "timeline:200"],
-        excluded_evidence_ids: [],
-        reviewer_comments: "Clarify root cause.",
-        expected_draft_fingerprint:
-          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      });
-
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            evaluation: { id: 88, status: "no_candidates", candidates: [] },
-          }),
-          { status: 201 },
-        ),
-      );
-      const revised = JSON.parse(result.content[0].text) as {
-        version: { id: number };
-      };
-      const candidateResult = await harness.callTool(
-        "tellagen_submit_postmortem_runbook_candidates",
-        {
-          incident_id: 42,
-          submission_id: "11111111-1111-4111-8111-111111111111",
-          source_bundle_id: "pm-src-42-a1b2",
-          postmortem_version_id: revised.version.id,
-          no_candidates_reason_code: "not_repeatable",
-          no_candidates_reason:
-            "The revision contains no reusable read-only diagnostic sequence.",
-          candidates: [],
-        },
-      );
-
-      expect(candidateResult.isError).toBeUndefined();
-      const candidateRequest = fetchSpy.mock.calls[1][1] as RequestInit;
-      expect(JSON.parse(String(candidateRequest.body))).toMatchObject({
-        source_bundle_id: "pm-src-42-a1b2",
-        postmortem_version_id: 302,
-        no_candidates_reason_code: "not_repeatable",
-        candidates: [],
-      });
-    });
-
-    it("derives a stable postmortem submission ID for transport retries", async () => {
-      const harness = createToolHarness();
-      const response = () =>
-        new Response(
-          JSON.stringify({
-            version: { id: 303, version_label: "5", version_kind: "llm" },
-            created: true,
-          }),
-          { status: 201 },
-        );
-      fetchSpy.mockResolvedValueOnce(response()).mockResolvedValueOnce(response());
-
-      const input = {
-        incident_id: 42,
-        postmortem_version_id: 302,
-        title: "Postmortem: INC-42",
-        markdown: "# Postmortem: INC-42\n\nRetry-safe body.",
-        source_bundle_id: "pm-src-42-a1b2",
-      };
-      await harness.callTool("tellagen_update_postmortem", input);
-      await harness.callTool("tellagen_update_postmortem", input);
-
-      const first = JSON.parse(
-        String((fetchSpy.mock.calls[0][1] as RequestInit).body),
-      );
-      const second = JSON.parse(
-        String((fetchSpy.mock.calls[1][1] as RequestInit).body),
-      );
-      expect(first.submission_id).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-      );
-      expect(second.submission_id).toBe(first.submission_id);
-    });
-
     it("tellagen_post_timeline_event calls POST /api/v1/incidents/{id}/timeline", async () => {
       const harness = createToolHarness();
 
@@ -454,12 +256,16 @@ describe("Tool integration via client", () => {
     it("tellagen_update_timeline_event calls PATCH /api/v1/timeline/{id}", async () => {
       const harness = createToolHarness();
 
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ event: { id: 200, title: "Rollback completed" } }),
-          { status: 200 },
-        ),
-      );
+      fetchSpy
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ event: { id: 200, revision: 3, title: "Rollback started" } }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ event: { id: 200, title: "Rollback completed" } }),
+            { status: 200 },
+          ),
+        );
 
       const result = await harness.callTool("tellagen_update_timeline_event", {
         timeline_event_id: 200,
@@ -482,6 +288,125 @@ describe("Tool integration via client", () => {
           }),
         }),
       );
+    });
+
+    describe("tellagen_update_timeline_event and the version of the record", () => {
+      const headersOf = (call: unknown[]) => ((call[1] as RequestInit).headers ?? {}) as Record<string, string>;
+      const eventAt = (revision: number | undefined, title = "Rollback started") =>
+        new Response(JSON.stringify({ event: { id: 200, title, ...(revision === undefined ? {} : { revision }) } }), { status: 200 });
+      const changed = () =>
+        new Response(JSON.stringify({ code: "precondition_failed", message: "the resource changed" }), { status: 412 });
+
+      it("reads the event, then sends the PATCH with its revision", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(eventAt(4)).mockResolvedValueOnce(eventAt(5, "Rollback done"));
+        const result = await harness.callTool("tellagen_update_timeline_event", { timeline_event_id: 200, title: "Rollback done" });
+        expect(result.isError).toBeUndefined();
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy.mock.calls[0]![0]).toBe("https://test.api.tellagen.com/api/v1/timeline/200");
+        expect((fetchSpy.mock.calls[0]![1] as RequestInit).method).toBe("GET");
+        expect((fetchSpy.mock.calls[1]![1] as RequestInit).method).toBe("PATCH");
+        expect(headersOf(fetchSpy.mock.calls[1]!)["If-Tellagen-Resource-Version"]).toBe("4");
+      });
+
+      it("reads again and sends once more after a 412, and returns the updated event", async () => {
+        const harness = createToolHarness();
+        fetchSpy
+          .mockResolvedValueOnce(eventAt(4))
+          .mockResolvedValueOnce(changed())
+          .mockResolvedValueOnce(eventAt(6))
+          .mockResolvedValueOnce(eventAt(7, "Rollback done"));
+        const result = await harness.callTool("tellagen_update_timeline_event", { timeline_event_id: 200, title: "Rollback done" });
+        expect(result.isError).toBeUndefined();
+        expect(JSON.parse(result.content[0].text)).toEqual({ event: { id: 200, title: "Rollback done", revision: 7 } });
+        expect(fetchSpy.mock.calls.map((call) => (call[1] as RequestInit).method)).toEqual(["GET", "PATCH", "GET", "PATCH"]);
+        expect(headersOf(fetchSpy.mock.calls[3]!)["If-Tellagen-Resource-Version"]).toBe("6");
+      });
+
+      it("returns the error with a hint after a second 412, and sends no more than three requests after the first read", async () => {
+        const harness = createToolHarness();
+        fetchSpy
+          .mockResolvedValueOnce(eventAt(4))
+          .mockResolvedValueOnce(changed())
+          .mockResolvedValueOnce(eventAt(6))
+          .mockResolvedValueOnce(changed())
+          .mockResolvedValue(eventAt(8));
+        const result = await harness.callTool("tellagen_update_timeline_event", { timeline_event_id: 200, title: "Rollback done" });
+        expect(result.isError).toBe(true);
+        const answer = JSON.parse(result.content[0].text);
+        expect(answer.code).toBe("precondition_failed");
+        expect(answer.hint).toBe(
+          "The record changed while you were writing. Read it again, check that your change still applies, and send the tool call again.",
+        );
+        expect(fetchSpy).toHaveBeenCalledTimes(4);
+      });
+
+      it("sends the PATCH with no version header when the read has no revision", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(eventAt(undefined)).mockResolvedValueOnce(eventAt(undefined, "Rollback done"));
+        const result = await harness.callTool("tellagen_update_timeline_event", { timeline_event_id: 200, title: "Rollback done" });
+        expect(result.isError).toBeUndefined();
+        expect(headersOf(fetchSpy.mock.calls[1]!)).not.toHaveProperty("If-Tellagen-Resource-Version");
+      });
+    });
+
+    describe("tellagen_post_timeline_event and its idempotency key", () => {
+      const keyOf = (call: unknown[]) => (((call[1] as RequestInit).headers ?? {}) as Record<string, string>)["Idempotency-Key"];
+      const event = { incident_id: 42, title: "Rollback started", body: "Started the rollback of deploy abc123." };
+      const created = (createdAt?: string) =>
+        new Response(JSON.stringify({ event: { id: 200, title: "Rollback started", ...(createdAt ? { created_at: createdAt } : {}) } }), { status: 201 });
+
+      it("sends an Idempotency-Key that starts with mcp-timeline-", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created());
+        await harness.callTool("tellagen_post_timeline_event", event);
+        expect(keyOf(fetchSpy.mock.calls[0]!)).toMatch(/^mcp-timeline-[0-9a-f]{48}$/);
+      });
+
+      it("gives the same input the same key, and a changed title another key", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockImplementation(async () => created());
+        await harness.callTool("tellagen_post_timeline_event", event);
+        await harness.callTool("tellagen_post_timeline_event", event);
+        await harness.callTool("tellagen_post_timeline_event", { ...event, title: "Rollback finished" });
+        await harness.callTool("tellagen_post_timeline_event", { ...event, incident_id: 43 });
+        const keys = fetchSpy.mock.calls.map(keyOf);
+        expect(keys[1]).toBe(keys[0]);
+        expect(keys[2]).not.toBe(keys[0]);
+        expect(keys[3]).not.toBe(keys[0]);
+      });
+
+      it("sends the idempotency_key input as the key and not in the body", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created());
+        await harness.callTool("tellagen_post_timeline_event", { ...event, idempotency_key: "my-own-key-1" });
+        expect(keyOf(fetchSpy.mock.calls[0]!)).toBe("my-own-key-1");
+        const body = JSON.parse(String((fetchSpy.mock.calls[0]![1] as RequestInit).body));
+        expect(body).not.toHaveProperty("idempotency_key");
+        expect(body).toEqual({ title: "Rollback started", body: "Started the rollback of deploy abc123." });
+      });
+
+      it("adds a notice when the answer is an event created 10 minutes ago", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created(new Date(Date.now() - 10 * 60_000).toISOString()));
+        const answer = JSON.parse((await harness.callTool("tellagen_post_timeline_event", event)).content[0].text);
+        expect(answer.mcp_notice).toBe(
+          "Tellagen returned the event that an earlier call with the same input created. Nothing new was created. To create a second event with the same input, send a new idempotency_key.",
+        );
+      });
+
+      it("adds no notice for an event created now", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created(new Date().toISOString()));
+        const answer = JSON.parse((await harness.callTool("tellagen_post_timeline_event", event)).content[0].text);
+        expect(answer).not.toHaveProperty("mcp_notice");
+      });
+
+      it("says in its description that a second call with the same input creates nothing", () => {
+        const harness = createToolHarness();
+        const description = (harness.getTool("tellagen_post_timeline_event").config as { description?: string }).description;
+        expect(description).toContain("A second call with the same input within 24 hours returns the first event and creates nothing.");
+      });
     });
 
     it("tellagen_add_timeline_comment calls POST /api/v1/timeline/{id}/comments", async () => {
@@ -2324,6 +2249,7 @@ describe("Tool integration via client", () => {
           "severity_mode",
           "create_slack_channel",
           "invite_usergroups",
+          "idempotency_key",
         ].sort(),
       );
 
@@ -2383,13 +2309,152 @@ describe("Tool integration via client", () => {
         }),
       );
     });
+
+    describe("its idempotency key", () => {
+      const keyOf = (call: unknown[]) => (((call[1] as RequestInit).headers ?? {}) as Record<string, string>)["Idempotency-Key"];
+      const input = { title: "Payments API requests timing out", service: "payments", severity: "sev2" };
+      const created = (createdAt?: string) =>
+        new Response(JSON.stringify({ incident: { id: 99, ...(createdAt ? { created_at: createdAt } : {}) } }), { status: 201 });
+
+      it("sends an Idempotency-Key that starts with mcp-incident-", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created());
+        await harness.callTool("tellagen_create_incident", input);
+        expect(keyOf(fetchSpy.mock.calls[0]!)).toMatch(/^mcp-incident-[0-9a-f]{48}$/);
+      });
+
+      it("gives the same input the same key, and a changed title another key", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockImplementation(async () => created());
+        await harness.callTool("tellagen_create_incident", input);
+        await harness.callTool("tellagen_create_incident", input);
+        await harness.callTool("tellagen_create_incident", { ...input, title: "Payments API is slow" });
+        const keys = fetchSpy.mock.calls.map(keyOf);
+        expect(keys[1]).toBe(keys[0]);
+        expect(keys[2]).not.toBe(keys[0]);
+      });
+
+      it("sends the idempotency_key input as the key and not in the body", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created());
+        await harness.callTool("tellagen_create_incident", { ...input, idempotency_key: "ticket-4711" });
+        expect(keyOf(fetchSpy.mock.calls[0]!)).toBe("ticket-4711");
+        const body = JSON.parse(String((fetchSpy.mock.calls[0]![1] as RequestInit).body));
+        expect(body).toEqual(input);
+      });
+
+      it("accepts 1 to 128 visible ASCII characters as an idempotency_key", () => {
+        const harness = createToolHarness();
+        const schema = z.object(harness.getTool("tellagen_create_incident").config.inputSchema as z.ZodRawShape);
+        expect(schema.safeParse({ ...input, idempotency_key: "a".repeat(128) }).success).toBe(true);
+        expect(schema.safeParse({ ...input, idempotency_key: "a".repeat(129) }).success).toBe(false);
+        expect(schema.safeParse({ ...input, idempotency_key: "" }).success).toBe(false);
+        expect(schema.safeParse({ ...input, idempotency_key: "has space" }).success).toBe(false);
+        expect(schema.safeParse({ ...input, idempotency_key: "naïve" }).success).toBe(false);
+      });
+
+      it("adds a notice when the answer is an incident created 10 minutes ago", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created(new Date(Date.now() - 10 * 60_000).toISOString()));
+        const answer = JSON.parse((await harness.callTool("tellagen_create_incident", input)).content[0].text);
+        expect(answer.incident.id).toBe(99);
+        expect(answer.mcp_notice).toBe(
+          "Tellagen returned the incident that an earlier call with the same input created. Nothing new was created. To create a second incident with the same input, send a new idempotency_key.",
+        );
+      });
+
+      it("adds no notice for an incident created now", async () => {
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(created(new Date().toISOString()));
+        const answer = JSON.parse((await harness.callTool("tellagen_create_incident", input)).content[0].text);
+        expect(answer).not.toHaveProperty("mcp_notice");
+      });
+
+      it("says in its description that a second call with the same input creates nothing", () => {
+        const harness = createToolHarness();
+        const description = (harness.getTool("tellagen_create_incident").config as { description?: string }).description;
+        expect(description).toContain("A second call with the same input within 24 hours returns the first incident and creates nothing.");
+      });
+    });
   });
 
   describe("tellagen_update_incident", () => {
+    const headersOf = (call: unknown[]) => ((call[1] as RequestInit).headers ?? {}) as Record<string, string>;
+    const incidentAt = (revision: number | undefined, title = "Checkout latency") =>
+      new Response(JSON.stringify({ incident: { id: 42, title, ...(revision === undefined ? {} : { revision }) } }), { status: 200 });
+    const changed = () =>
+      new Response(JSON.stringify({ code: "precondition_failed", message: "the resource changed" }), { status: 412 });
+
+    it("reads the incident, then sends the PATCH with its revision", async () => {
+      const harness = createToolHarness();
+      fetchSpy.mockResolvedValueOnce(incidentAt(11)).mockResolvedValueOnce(incidentAt(12, "Checkout recovered"));
+      const result = await harness.callTool("tellagen_update_incident", { incident_id: 42, title: "Checkout recovered" });
+      expect(result.isError).toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[0]![0]).toBe("https://test.api.tellagen.com/api/v1/incidents/42");
+      expect((fetchSpy.mock.calls[0]![1] as RequestInit).method).toBe("GET");
+      expect((fetchSpy.mock.calls[1]![1] as RequestInit).method).toBe("PATCH");
+      expect(headersOf(fetchSpy.mock.calls[1]!)["If-Tellagen-Resource-Version"]).toBe("11");
+    });
+
+    it("reads again and sends once more after a 412, and returns the updated incident", async () => {
+      const harness = createToolHarness();
+      fetchSpy
+        .mockResolvedValueOnce(incidentAt(11))
+        .mockResolvedValueOnce(changed())
+        .mockResolvedValueOnce(incidentAt(13))
+        .mockResolvedValueOnce(incidentAt(14, "Checkout recovered"));
+      const result = await harness.callTool("tellagen_update_incident", { incident_id: 42, title: "Checkout recovered" });
+      expect(result.isError).toBeUndefined();
+      expect(JSON.parse(result.content[0].text)).toEqual({ incident: { id: 42, title: "Checkout recovered", revision: 14 } });
+      expect(fetchSpy.mock.calls.map((call) => (call[1] as RequestInit).method)).toEqual(["GET", "PATCH", "GET", "PATCH"]);
+      expect(headersOf(fetchSpy.mock.calls[3]!)["If-Tellagen-Resource-Version"]).toBe("13");
+    });
+
+    it("returns the error with a hint after a second 412, and sends no more than three requests after the first read", async () => {
+      const harness = createToolHarness();
+      fetchSpy
+        .mockResolvedValueOnce(incidentAt(11))
+        .mockResolvedValueOnce(changed())
+        .mockResolvedValueOnce(incidentAt(13))
+        .mockResolvedValueOnce(changed())
+        .mockResolvedValue(incidentAt(15));
+      const result = await harness.callTool("tellagen_update_incident", { incident_id: 42, title: "Checkout recovered" });
+      expect(result.isError).toBe(true);
+      const answer = JSON.parse(result.content[0].text);
+      expect(answer.status).toBe(412);
+      expect(answer.code).toBe("precondition_failed");
+      expect(answer.hint).toBe(
+        "The record changed while you were writing. Read it again, check that your change still applies, and send the tool call again.",
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it("sends the PATCH with no version header when the read has no revision, or one below 1", async () => {
+      for (const revision of [undefined, 0]) {
+        fetchSpy.mockReset();
+        const harness = createToolHarness();
+        fetchSpy.mockResolvedValueOnce(incidentAt(revision)).mockResolvedValueOnce(incidentAt(undefined, "Checkout recovered"));
+        const result = await harness.callTool("tellagen_update_incident", { incident_id: 42, title: "Checkout recovered" });
+        expect(result.isError).toBeUndefined();
+        expect(headersOf(fetchSpy.mock.calls[1]!)).not.toHaveProperty("If-Tellagen-Resource-Version");
+      }
+    });
+
+    it("does not repeat a PATCH that Tellagen refused for another reason", async () => {
+      const harness = createToolHarness();
+      fetchSpy
+        .mockResolvedValueOnce(incidentAt(11))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ code: "validation_error", message: "bad title" }), { status: 400 }));
+      const result = await harness.callTool("tellagen_update_incident", { incident_id: 42, title: "Checkout recovered" });
+      expect(result.isError).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
     it("calls PATCH /api/v1/incidents/{id}", async () => {
       const harness = createToolHarness();
 
-      fetchSpy.mockResolvedValueOnce(
+      fetchSpy.mockResolvedValueOnce(incidentAt(11)).mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             incident: {
@@ -2446,7 +2511,9 @@ describe("Tool integration via client", () => {
 
     it("never sends a person-only field, even when a client passes one", async () => {
       const harness = createToolHarness();
-      fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ incident: { id: 42 } }), { status: 200 }));
+      fetchSpy
+        .mockResolvedValueOnce(new Response(JSON.stringify({ incident: { id: 42, revision: 3 } }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ incident: { id: 42 } }), { status: 200 }));
       await harness.callTool("tellagen_update_incident", {
         incident_id: 42,
         title: "Checkout latency",
@@ -2456,13 +2523,14 @@ describe("Tool integration via client", () => {
         customer_impact_status: "none",
         close_reason: "fixed",
       });
-      const body = JSON.parse(String((fetchSpy.mock.calls[0]![1] as RequestInit).body));
+      const patch = fetchSpy.mock.calls.find((call) => (call[1] as RequestInit).method === "PATCH")!;
+      const body = JSON.parse(String((patch[1] as RequestInit).body));
       expect(body).toEqual({ title: "Checkout latency" });
     });
 
     it("says in plain words that a person decides when Tellagen answers incident_change_requires_person", async () => {
       const harness = createToolHarness();
-      fetchSpy.mockResolvedValueOnce(
+      fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ incident: { id: 42, revision: 3 } }), { status: 200 })).mockResolvedValueOnce(
         new Response(
           JSON.stringify({ error: { code: "incident_change_requires_person", message: "A person changes this." } }),
           { status: 403 },
@@ -2472,8 +2540,12 @@ describe("Tool integration via client", () => {
       expect(result.isError).toBe(true);
       const answer = JSON.parse(result.content[0].text);
       expect(answer.code).toBe("incident_change_requires_person");
-      expect(answer.hint).toContain("a person's decision");
+      expect(answer.hint).toContain("A person decides this in Tellagen");
+      expect(answer.hint).toContain("tellagen_propose_status");
+      expect(answer.hint).toContain("tellagen_propose_severity");
       expect(answer.hint).toContain("Do not retry");
+      // The harness has every toolset on, so the hint does not ask to turn the set on.
+      expect(answer.hint).not.toContain("tellagen_enable_toolset");
     });
   });
 
@@ -2898,7 +2970,7 @@ describe("Tool registration", () => {
     expect(server).toBeDefined();
   });
 
-  it("publishes required guidance and append-only postmortem inputs", async () => {
+  it("publishes required guidance and no legacy postmortem import tool", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const { server } = createTestSetup();
     const mcpClient = new Client(
@@ -2924,21 +2996,8 @@ describe("Tool registration", () => {
       expect(traceTool?.inputSchema.required).not.toContain("guidance");
       expect(traceTool?.inputSchema.properties).toHaveProperty("guidance");
 
-      const postmortemUpdateTool = tools.tools.find(
-        (tool) => tool.name === "tellagen_update_postmortem",
-      );
-      expect(postmortemUpdateTool?.inputSchema.required).toEqual(
-        expect.arrayContaining([
-          "incident_id",
-          "postmortem_version_id",
-          "title",
-          "markdown",
-          "source_bundle_id",
-        ]),
-      );
-      expect(postmortemUpdateTool?.description).toContain(
-        "snapshots a changed shared draft as a minor version first",
-      );
+      const legacyNames = ["tellagen_post_postmortem", "tellagen_update_postmortem"];
+      expect(tools.tools.filter((tool) => legacyNames.includes(tool.name))).toEqual([]);
 
       const completeTool = tools.tools.find(
         (tool) => tool.name === "tellagen_complete_investigation",

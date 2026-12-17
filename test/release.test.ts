@@ -41,10 +41,105 @@ describe("the changelog", () => {
   });
 
   it("names no internal ticket, person or private path", () => {
-    for (const file of ["CHANGELOG.md", ".github/workflows/ci.yml", ".github/workflows/release.yml", "scripts/changelog-section.mjs", "scripts/smoke.mjs"]) {
+    for (const file of [
+      "CHANGELOG.md",
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml",
+      "scripts/changelog-section.mjs",
+      "scripts/smoke.mjs",
+      "Dockerfile.listen",
+      "listen/mcp.json",
+      "docs/listener-container/deployment.yaml",
+      "docs/listener-container/rbac.yaml",
+    ]) {
       const text = read(file);
       expect(text, file).not.toMatch(/\bCORE-\d+/);
       expect(text, file).not.toMatch(/\/Users\/|\.claude\/worktrees|sprint/i);
+    }
+  });
+});
+
+describe("the listener image", () => {
+  const dockerfile = read("Dockerfile.listen");
+
+  it("pins the client, kubectl and gh, and checks the two downloads against their checksums", () => {
+    expect(dockerfile).toMatch(/^ARG CLAUDE_CODE_VERSION=\d+\.\d+\.\d+$/m);
+    expect(dockerfile).toContain('npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"');
+    expect(dockerfile).toMatch(/^ARG KUBECTL_VERSION=\d+\.\d+\.\d+$/m);
+    expect(dockerfile).toMatch(/^ARG GH_VERSION=\d+\.\d+\.\d+$/m);
+    expect(dockerfile.match(/sha256sum -c -/g)).toHaveLength(2);
+  });
+
+  it("runs the listener as uid 10001 with its health check, and holds no key, token or permission skip", () => {
+    expect(dockerfile).toContain("USER 10001:10001");
+    expect(dockerfile).toContain('ENTRYPOINT ["node", "dist/index.js", "listen"]');
+    expect(dockerfile).toMatch(/HEALTHCHECK[\s\S]*CMD \["node", "dist\/index\.js", "listen", "--healthcheck"\]/);
+    expect(dockerfile).toContain("TELLAGEN_LISTEN_MCP_CONFIG=/app/listen/mcp.json");
+    for (const forbidden of [/TELLAGEN_API_KEY=/, /ANTHROPIC_API_KEY=/, /CLAUDE_CODE_OAUTH_TOKEN=/, /dangerously/i, /bypassPermissions/, /skip-permissions/i]) {
+      expect(dockerfile).not.toMatch(forbidden);
+    }
+  });
+
+  it("gives the client the Tellagen server and nothing else, with no key in the file", () => {
+    const config = JSON.parse(read("listen/mcp.json")) as { mcpServers: Record<string, { command: string; args: string[]; env?: unknown }> };
+    expect(Object.keys(config.mcpServers)).toEqual(["tellagen"]);
+    // The set of tools comes from the variable that the listener sets for a feed start. Without it the server lists its default sets.
+    expect(config.mcpServers.tellagen).toEqual({
+      command: "node",
+      args: ["/app/dist/index.js"],
+      env: { TELLAGEN_TOOLSETS: "${TELLAGEN_TOOLSETS:-diagnosis,incidents}" },
+    });
+    expect(read("listen/mcp.json")).not.toMatch(/tllg_|tgn_|sk-|token/i);
+  });
+
+  it("runs one replica that is replaced, and a role that reads no secret", () => {
+    const deployment = read("docs/listener-container/deployment.yaml");
+    expect(deployment).toContain("replicas: 1");
+    expect(deployment).toMatch(/strategy:\n\s+type: Recreate/);
+    expect(deployment).toContain('command: ["node", "dist/index.js", "listen", "--healthcheck"]');
+    // The startup probe starts Node, which can take more than the default second on a busy node.
+    const startup = deployment.slice(deployment.indexOf("startupProbe:"), deployment.indexOf("livenessProbe:"));
+    expect(startup).toMatch(/timeoutSeconds: 10\n/);
+    const liveness = deployment.slice(deployment.indexOf("livenessProbe:"), deployment.indexOf("resources:", deployment.indexOf("livenessProbe:")));
+    expect(liveness).toMatch(/timeoutSeconds: 10\n/);
+    const rbac = read("docs/listener-container/rbac.yaml");
+    const rules = rbac.slice(rbac.indexOf("rules:"), rbac.indexOf("---", rbac.indexOf("rules:")));
+    expect(rules).not.toMatch(/secrets|configmaps|serviceaccounts|"\*"/);
+    expect(rules.match(/verbs: \["get", "list"\]/g)?.length).toBe(rules.match(/verbs:/g)?.length);
+  });
+});
+
+describe("what the files say about secrets and about the image", () => {
+  it("makes the Secret from a private file, never from a value on the command line", () => {
+    const deployment = read("docs/listener-container/deployment.yaml");
+    expect(deployment).toContain("--from-env-file");
+    expect(deployment).toMatch(/chmod 600/);
+    expect(deployment).toMatch(/rm /);
+    for (const file of ["README.md", "docs/listener-container/deployment.yaml", "docs/listener-container/rbac.yaml", "CHANGELOG.md", "SKILL.md"]) {
+      expect(read(file), file).not.toContain("--from-literal");
+    }
+    // A key or a token is never given as a value in a docker command either.
+    expect(read("README.md")).not.toMatch(/-e (TELLAGEN_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=/);
+  });
+
+  it("claims no published image and no job that builds one, and says how to build it", () => {
+    const ci = read(".github/workflows/ci.yml");
+    const release = read(".github/workflows/release.yml");
+    expect(`${ci}${release}`).not.toMatch(/ghcr\.io|Dockerfile\.listen/);
+    for (const file of ["README.md", "CHANGELOG.md", "SKILL.md", "docs/listener-container/deployment.yaml", "docs/listener-container/rbac.yaml"]) {
+      const text = read(file);
+      expect(text, file).not.toContain("ghcr.io/tellagen");
+      expect(text, file).not.toMatch(/third job|publishes the listener image/i);
+    }
+    expect(read("README.md")).not.toMatch(/It also builds `Dockerfile\.listen`/);
+    expect(read("README.md")).toContain("docker build -f Dockerfile.listen");
+  });
+
+  it("names no tool that does not exist", () => {
+    for (const file of ["README.md", "SKILL.md", "CHANGELOG.md", "server.json", "src/errors.ts", "src/tools/proposals.ts", "src/tools/catalog.ts"]) {
+      const text = read(file);
+      expect(text, file).not.toContain("tellagen_propose_declaration");
+      expect(text, file).not.toContain("tellagen_declare_incident_from_alert");
     }
   });
 });

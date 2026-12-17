@@ -174,6 +174,11 @@ async function apiError(res: Response): Promise<TellagenAPIError> {
     // Response was not JSON — use status text.
     message = res.statusText || message;
   }
+  // A 429 says how long to wait; the tool hints name the seconds.
+  if (res.status === 429) {
+    const wait = retryAfterMs(res);
+    if (wait !== undefined) payload = { ...(payload ?? {}), retry_after_seconds: Math.ceil(wait / 1000) };
+  }
   return new TellagenAPIError(res.status, code, message, payload);
 }
 
@@ -331,8 +336,14 @@ export class TellagenClient {
 
   /** Records a refusal of the key or the seat and returns the clear error. */
   private noteAccess(err: TellagenAPIError): TellagenAPIError {
+    // A hint says whether a tool of an off toolset must be turned on first.
+    const toolsetsOn = this.session.toolsets?.enabled();
     const clear = accessError(err);
-    if (!clear) return err;
+    if (!clear) {
+      err.toolsetsOn = toolsetsOn;
+      return err;
+    }
+    clear.toolsetsOn = toolsetsOn;
     this.authStatus = "rejected";
     this.authProblem = clear;
     this.authCheckedAt = Date.now();

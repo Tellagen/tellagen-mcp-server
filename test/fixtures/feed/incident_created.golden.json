@@ -1,0 +1,26 @@
+{
+  "data": {
+    "incident": {
+      "created_at": "2026-12-10T09:29:00Z",
+      "id": 42,
+      "impact_summary": "Customers see errors",
+      "issue_type": "incident",
+      "reference": "INC-20261210-orders-a07d",
+      "service": "checkout-worker",
+      "severity": "sev2",
+      "status": "investigating",
+      "title": "Orders fail at checkout"
+    }
+  },
+  "id": "00000000-0000-0000-0000-000000000000",
+  "occurred_at": "2026-12-10T09:29:00Z",
+  "resource": {
+    "id": 42,
+    "reference": "INC-20261210-orders-a07d",
+    "revision": 7,
+    "type": "incident",
+    "url": "https://harbor-labs.tellagen.test/incidents/by-reference/INC-20261210-orders-a07d"
+  },
+  "schema_version": 1,
+  "type": "incident.created"
+}

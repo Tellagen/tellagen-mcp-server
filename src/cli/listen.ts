@@ -5,10 +5,10 @@ import { runCommand, type CredentialVault } from "../credentials.js";
 import { tellagenHome } from "../home.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { PROBE_PROMPT, verifyEnforcement, type Enforcement, type ProbeDeps } from "../listen-probe.js";
+import { NOT_SIGNED_IN_LINE, PROBE_PROMPT, verifyEnforcement, type Enforcement, type ProbeDeps } from "../listen-probe.js";
 import { acquireLock, buildClientCommand, CLIENT_ENFORCES_TOOL_LIST, clientRefusal, Listener, readListenStatus, startClientProcess, type ListenerDeps } from "../listener.js";
 import { inspectClientSettings } from "../listen-settings.js";
-import { ListenConfigError, listenConfigPath, readListenConfig } from "../listen-config.js";
+import { ListenConfigError, listenConfigPath, readListenConfig, withImageMcpConfig } from "../listen-config.js";
 import type { SignInIndex } from "../signin-index.js";
 import { processAlive } from "../run-state.js";
 import { parseArgs, type CliIo } from "./io.js";
@@ -29,6 +29,35 @@ export interface ListenCommandDeps {
   clientVersion?: (command: string) => Promise<string | undefined>;
   /** For a test: the proof that the client calls the shell guard. */
   verify?: (deps: ProbeDeps) => Promise<Enforcement>;
+  /** For a test: the time of `--healthcheck`. */
+  now?: () => number;
+}
+
+/** A listener that Tellagen answered at most this long ago is healthy. */
+export const HEALTHY_POLL_MS = 90_000;
+
+/**
+ * `listen --healthcheck`, for a container: 0 when the listener of this home
+ * folder runs and Tellagen answered its last request at most 90 seconds ago,
+ * else 1 with one line on standard error. A listener that runs as many runs as
+ * it may does not ask for more, so it is healthy too. It reads the status file
+ * only: no network call, no client.
+ */
+export function healthcheck(io: CliIo, home: string, now: number = Date.now()): number {
+  const status = readListenStatus(home);
+  if (!status) {
+    io.stderr("Not healthy: the listener has written no status yet.\n");
+    return 1;
+  }
+  if (!processAlive(status.listener.pid)) {
+    io.stderr("Not healthy: the listener is not running.\n");
+    return 1;
+  }
+  const busy = status.current.length > 0 && status.current.length >= status.listener.max_runs;
+  const polled = Date.parse(status.last_poll_at ?? "");
+  if (busy || (Number.isFinite(polled) && now - polled <= HEALTHY_POLL_MS)) return 0;
+  io.stderr(`Not healthy: Tellagen has not answered the listener for more than ${HEALTHY_POLL_MS / 1000} seconds.\n`);
+  return 1;
 }
 
 /** An empty folder of the listener's own, for a run that was given no working folder. */
@@ -55,7 +84,7 @@ async function clientVersion(command: string): Promise<string | undefined> {
   return !result.missing && result.code === 0 ? result.stdout.trim().slice(0, 80) || "unknown" : undefined;
 }
 
-function showStatus(io: CliIo, home: string): number {
+function showStatus(io: CliIo, home: string, deps: ListenCommandDeps = {}): number {
   const status = readListenStatus(home);
   if (!status) {
     io.stdout("The listener has not run on this computer.\nStart it with: npx @tellagen/mcp-server listen\n");
@@ -69,6 +98,19 @@ function showStatus(io: CliIo, home: string): number {
   for (const run of status.current) io.stdout(`  ${run.run_id}  started ${run.started_at}\n    log: ${run.log}\n`);
   if (status.recent.length > 0) io.stdout("Last runs:\n");
   for (const run of status.recent) io.stdout(`  ${run.run_id}  ${run.result ?? ""}  (${run.ended_at ?? ""})\n    log: ${run.log}\n`);
+  if (status.feed) {
+    const feed = status.feed;
+    io.stdout(`Workspace feed: ${feed.on ? "on" : "off"}   Events: ${feed.events.join(", ")}\n`);
+    if (!feed.on && feed.note) io.stdout(`  ${feed.note}\n`);
+    if (feed.paused) io.stdout("  Agents are paused in Tellagen. The feed starts nothing until the pause ends.\n");
+    const cursorAt = Date.parse(feed.cursor_at ?? "");
+    if (Number.isFinite(cursorAt)) io.stdout(`  Cursor: ${Math.max(0, Math.round(((deps.now ?? Date.now)() - cursorAt) / 1000))} seconds old\n`);
+    else io.stdout("  Cursor: none yet\n");
+    if (feed.recent.length > 0) io.stdout("  Last feed starts:\n");
+    for (const start of feed.recent.slice(0, 5)) {
+      io.stdout(`    ${start.event}  ${start.incident}  ${start.ended_at ? `ended ${start.ended_at}${start.result ? ` (${start.result})` : ""}` : "running"}\n      log: ${start.log}\n`);
+    }
+  }
   return 0;
 }
 
@@ -78,19 +120,23 @@ function showStatus(io: CliIo, home: string): number {
  * listening and lets the current run finish; a second Ctrl+C stops that run.
  */
 export async function listenCommand(args: readonly string[], io: CliIo, deps: ListenCommandDeps = {}): Promise<number> {
-  const parsed = parseArgs(args, [], ["status", "help"]);
+  const parsed = parseArgs(args, [], ["status", "healthcheck", "help"]);
   if (parsed.unknown.length > 0 || parsed.positional.length > 0 || parsed.flags.has("help")) {
     io.stderr(
-      "Usage: tellagen-mcp-server listen [--status]\nSettings: " + listenConfigPath(tellagenHome(io.env)) + " (optional)\n",
+      "Usage: tellagen-mcp-server listen [--status | --healthcheck]\n" +
+        "  --status       show the listener and its runs\n" +
+        "  --healthcheck  exit 0 when the listener runs and Tellagen answered it in the last 90 seconds, for a container\n" +
+        "Settings: " + listenConfigPath(tellagenHome(io.env)) + " (optional)\n",
     );
     return parsed.flags.has("help") ? 0 : 2;
   }
   const home = tellagenHome(io.env);
-  if (parsed.flags.has("status")) return showStatus(io, home);
+  if (parsed.flags.has("status")) return showStatus(io, home, deps);
+  if (parsed.flags.has("healthcheck")) return healthcheck(io, home, (deps.now ?? Date.now)());
 
   let config;
   try {
-    config = readListenConfig(home);
+    config = withImageMcpConfig(readListenConfig(home), io.env);
   } catch (err) {
     io.stderr(`${err instanceof ListenConfigError ? err.message : "The listener settings could not be read."}\n`);
     return 2;
@@ -161,6 +207,7 @@ export async function listenCommand(args: readonly string[], io: CliIo, deps: Li
   });
   if (!enforcement.ok) {
     io.stderr(`${enforcement.reason}\n`);
+    if (enforcement.signedOut) io.stderr(`${NOT_SIGNED_IN_LINE}\n`);
     return 1;
   }
   client.session.identity = {

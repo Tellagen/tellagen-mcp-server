@@ -81,10 +81,30 @@ export const OTHER_GUIDE_RESOURCES: readonly GuideResource[] = [
     uri: "resource://tellagen/guide/postmortem",
     title: "Tellagen Postmortem Rules",
     description:
-      "How to answer a postmortem revision request with a proposal, how the legacy import tools version a document, and how to submit runbook candidates from a postmortem.",
+      "How to answer a postmortem revision request with a proposal, and how to submit runbook candidates from a postmortem.",
     headings: ["## Postmortem writeback"],
     when: "always",
     readWhen: "when the prompt carries a revision_request_id or an analysis_request_id",
+  },
+  {
+    name: "guide-response",
+    uri: "resource://tellagen/guide/response",
+    title: "Tellagen Guide to Working on an Incident",
+    description:
+      "How to work on an incident outside a diagnosis run: read the brief, add entries and action items, keep the situation report current, and what an agent does alone, proposes for a person to accept, and never does.",
+    headings: ["## Working on an incident outside a run", "## What an agent decides"],
+    when: "always",
+    readWhen: "before you write to an incident outside a diagnosis run",
+  },
+  {
+    name: "guide-events",
+    uri: "resource://tellagen/guide/events",
+    title: "Tellagen Guide to Working from an Event",
+    description:
+      "What a listener's prompt asks of you after an event of the workspace feed: an incident that was declared, a proposal that a person decided, or a status update that is due. What to read first, what to propose, and where to stop.",
+    headings: ["## Working from an event"],
+    when: "always",
+    readWhen: "when the listener woke you for an event of the workspace",
   },
   {
     name: "guide-tool-check",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { readConfig } from "../src/config.js";
 import { dropUnexpandedEnv, isUnexpandedPlaceholder, unexpandedEnvLine } from "../src/env.js";
+import { computerName } from "../src/identity.js";
 
 describe("an env value the client did not expand", () => {
   it("recognises a placeholder and nothing else", () => {
@@ -45,5 +46,12 @@ describe("an env value the client did not expand", () => {
     expect(unexpandedEnvLine(["TELLAGEN_API_KEY", "TELLAGEN_API_URL"])).toBe(
       "Tellagen MCP: TELLAGEN_API_KEY, TELLAGEN_API_URL hold a placeholder that this client did not fill in, so they are ignored.\n",
     );
+  });
+});
+
+describe("TELLAGEN_COMPUTER_NAME", () => {
+  it("names the computer, so a container keeps one name across restarts", () => {
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "runner-prod-eu" }, () => "listener-6d9f-abcde")).toBe("runner-prod-eu");
+    expect(computerName({ TELLAGEN_COMPUTER_NAME: "" }, () => "listener-6d9f-abcde")).toBe("listener-6d9f-abcde");
   });
 });

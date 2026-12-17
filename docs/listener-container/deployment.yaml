@@ -1,0 +1,105 @@
+# The listener as one pod. Run one replica and replace it instead of rolling
+# it: one listener holds the lock of its home folder. Build the image from
+# Dockerfile.listen, push it to your own registry, and put its name in the
+# image field below.
+#
+# Make the Secret from a file that only you can read. A value on the command
+# line stays in your shell history and in the process list, and so does text
+# that you type into a shell here-document. Write the file in an editor, with
+# one NAME=value line for each of these variables:
+#
+#   TELLAGEN_API_URL=https://<workspace>.api.tellagen.com
+#   TELLAGEN_API_KEY=<agent key>
+#   CLAUDE_CODE_OAUTH_TOKEN=<token of claude setup-token>
+#
+# Use ANTHROPIC_API_KEY instead of CLAUDE_CODE_OAUTH_TOKEN for an API key.
+# Then make the Secret and delete the file:
+#
+#   chmod 600 tellagen-listener.env
+#   kubectl -n tellagen-listener create secret generic tellagen-listener \
+#     --from-env-file=tellagen-listener.env
+#   rm tellagen-listener.env
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tellagen-listener-data
+  namespace: tellagen-listener
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tellagen-listener
+  namespace: tellagen-listener
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tellagen-listener
+  template:
+    metadata:
+      labels:
+        app: tellagen-listener
+    spec:
+      serviceAccountName: tellagen-listener
+      # A stop lets the current run finish. A run takes at most 45 minutes.
+      terminationGracePeriodSeconds: 3000
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: listener
+          image: registry.example.com/tellagen-listener:0.13.0
+          env:
+            # One name across restarts of the pod.
+            - name: TELLAGEN_COMPUTER_NAME
+              value: runner-prod-eu
+          envFrom:
+            - secretRef:
+                name: tellagen-listener
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          # The canary of the first start makes one model call.
+          startupProbe:
+            exec:
+              command: ["node", "dist/index.js", "listen", "--healthcheck"]
+            periodSeconds: 15
+            # Node can take more than the default second to start on a busy node.
+            timeoutSeconds: 10
+            failureThreshold: 20
+          livenessProbe:
+            exec:
+              command: ["node", "dist/index.js", "listen", "--healthcheck"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: tellagen-listener-data
+        - name: tmp
+          emptyDir: {}

@@ -9,9 +9,11 @@ import {
   buildDeniedTools,
   checkExtraTool,
   evaluateTool,
+  FEED_READ_TOOLS,
   FORBIDDEN_CLIENT_FLAGS,
   GITHUB_READ_TOOLS,
   GRAFANA_READ_TOOLS,
+  tellagenFeedToolNames,
   tellagenToolNames,
 } from "../src/listen-rules.js";
 import { buildClientCommand, CLIENT_ENFORCES_TOOL_LIST, listenPrompt, ListenerRefusal } from "../src/listener.js";
@@ -39,8 +41,6 @@ describe("tools a listened run may use", () => {
     for (const refused of [
       "tellagen_update_incident",
       "tellagen_create_incident",
-      "tellagen_post_postmortem",
-      "tellagen_update_postmortem",
       "tellagen_sign_in",
       "tellagen_enable_toolset",
       "tellagen_start_investigation",
@@ -50,10 +50,46 @@ describe("tools a listened run may use", () => {
     ]) {
       expect(names, refused).not.toContain(refused);
     }
+    // The response set is in no listed set: not its writes, not its proposals and not its two reads.
+    const responseTools = TOOL_CATALOG.filter((entry) => entry.toolset === "response").map((entry) => entry.name);
+    expect(responseTools.length).toBeGreaterThanOrEqual(12);
+    for (const name of responseTools) expect(names, name).not.toContain(name);
+    for (const name of ["tellagen_get_incident_brief", "tellagen_preview_situation_report", "tellagen_list_proposals", "tellagen_get_status_update_share_options"]) {
+      expect(names, name).not.toContain(name);
+    }
+    for (const name of [
+      "tellagen_propose_severity",
+      "tellagen_propose_status",
+      "tellagen_propose_role",
+      "tellagen_propose_status_update",
+    ]) {
+      expect(names, name).not.toContain(name);
+    }
     // Every listed tool is in the catalog.
     for (const name of names) expect(TOOL_CATALOG.some((entry) => entry.name === name)).toBe(true);
     // Of the incidents set, only reads are listed.
     for (const entry of TOOL_CATALOG.filter((e) => e.toolset === "incidents" && names.includes(e.name))) expect(entry.effect).toBe("read");
+  });
+
+  it("gives a feed start the reads of a run, the two reads of the feed and the tools that the catalog marks as propose tools", () => {
+    const run = tellagenToolNames();
+    const feed = tellagenFeedToolNames();
+    const entryOf = (name: string) => TOOL_CATALOG.find((entry) => entry.name === name);
+    const marked = TOOL_CATALOG.filter((entry) => entry.propose === true).map((entry) => entry.name);
+    expect(marked.length).toBeGreaterThan(0);
+    expect(feed).toEqual([...run.filter((name) => entryOf(name)?.effect === "read"), ...FEED_READ_TOOLS, ...marked]);
+    for (const name of FEED_READ_TOOLS) expect(entryOf(name), name).toMatchObject({ toolset: "response", effect: "read" });
+    // A tool that writes is on the list only when it proposes, and no propose tool overwrites a record.
+    for (const name of feed) {
+      const entry = entryOf(name);
+      expect(entry, name).toBeDefined();
+      if (entry!.effect !== "read") expect(entry, name).toMatchObject({ toolset: "response", effect: "add", propose: true });
+    }
+    for (const name of ["tellagen_add_timeline_entry", "tellagen_add_action_item", "tellagen_add_affected_customer", "tellagen_post_situation_report", "tellagen_update_incident", "tellagen_enable_toolset"]) {
+      expect(feed, name).not.toContain(name);
+    }
+    // The list of a diagnosis run did not change: no propose tool, no tool of the response set.
+    for (const name of [...FEED_READ_TOOLS, ...marked]) expect(run, name).not.toContain(name);
   });
 
   it("allows a Grafana read tool and refuses a Grafana write tool", () => {

@@ -1,0 +1,23 @@
+{
+  "data": {
+    "incident": {
+      "hidden": false,
+      "id": 42,
+      "reference": "INC-20261210-orders-a07d"
+    },
+    "status_update": {
+      "next_update_at": "2026-12-10T09:28:30Z",
+      "timeline_event_id": 77
+    }
+  },
+  "id": "00000000-0000-0000-0000-000000000000",
+  "occurred_at": "2026-12-10T09:28:30Z",
+  "resource": {
+    "id": 42,
+    "reference": "INC-20261210-orders-a07d",
+    "revision": 7,
+    "type": "incident"
+  },
+  "schema_version": 1,
+  "type": "status_update.due"
+}

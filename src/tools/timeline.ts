@@ -1,8 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { TellagenClient } from "../client.js";
 import { formatError } from "../errors.js";
+import {
+  createIdempotencyKey,
+  idempotencyKeySchema,
+  patchWithRevision,
+  replayNotice,
+  revisionOf,
+} from "../revision.js";
 import {
   DIFF_LINES_CAPABILITY,
   FIGURE_EXTRAS_CAPABILITY,
@@ -48,81 +54,6 @@ const timelineMutationSchema = {
       "Figures drawn on the event: stats, compare, trend, table, checks, changes, range_overlap, histogram, run_history or diff. Build each one with tellagen_build_figure (placement timeline_block) and read resource://tellagen/figure-guide. On update this replaces the whole array, so send every block to keep; [] clears them.",
     ),
 };
-
-const postmortemMetadataSchema = {
-  source_bundle_id: z
-    .string()
-    .min(1)
-    .describe("Stable source bundle ID from the Tellagen postmortem UI"),
-  included_evidence_ids: z
-    .array(z.string().min(1))
-    .optional()
-    .describe("Evidence IDs included in the postmortem source bundle"),
-  excluded_evidence_ids: z
-    .array(z.string().min(1))
-    .optional()
-    .describe("Evidence IDs intentionally excluded from the postmortem"),
-  reviewer_comments: z
-    .string()
-    .optional()
-    .describe("Reviewer comments used when regenerating a postmortem draft"),
-  expected_draft_fingerprint: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/)
-    .optional()
-    .describe(
-      "SHA-256 hex fingerprint of the exact shared draft Markdown supplied by the Tellagen UI. Preserve it unchanged so Tellagen can reject an import until that draft is durably checkpointed.",
-    ),
-};
-
-const postmortemSubmissionIDSchema = z
-  .string()
-  .uuid()
-  .optional()
-  .describe(
-    "Optional client-generated UUID. Omit it to derive a stable ID from this exact import so transport retries remain idempotent.",
-  );
-
-function postmortemSubmissionID(input: Record<string, unknown>): string {
-  const bytes = createHash("sha256")
-    .update(JSON.stringify(input))
-    .digest()
-    .subarray(0, 16);
-  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-function postmortemImportBody(input: {
-  incident_id: number;
-  postmortem_version_id?: number;
-  submission_id?: string;
-  title: string;
-  markdown: string;
-  source_bundle_id: string;
-  included_evidence_ids?: string[];
-  excluded_evidence_ids?: string[];
-  reviewer_comments?: string;
-  expected_draft_fingerprint?: string;
-}): Record<string, unknown> {
-  const body = definedBody({
-    expected_version_id: input.postmortem_version_id,
-    title: input.title,
-    markdown: input.markdown,
-    source_bundle_id: input.source_bundle_id,
-    included_evidence_ids: input.included_evidence_ids || [],
-    excluded_evidence_ids: input.excluded_evidence_ids || [],
-    reviewer_comments: input.reviewer_comments,
-    expected_draft_fingerprint: input.expected_draft_fingerprint,
-  });
-  return {
-    submission_id:
-      input.submission_id ||
-      postmortemSubmissionID({ incident_id: input.incident_id, ...body }),
-    ...body,
-  };
-}
 
 /**
  * The blocks of a timeline event as the backend takes them. A diff block loses
@@ -275,106 +206,10 @@ export function registerTimelineTools(
     },
   );
   server.registerTool(
-    "tellagen_post_postmortem",
-    {
-      description:
-        "Legacy import: create an immutable LLM postmortem version while keeping source-bundle and evidence metadata outside the Markdown body. If a shared draft exists, Tellagen snapshots it first as a minor draft version. For a revision request, use tellagen_submit_postmortem_revision_proposal instead. It never submits a postmortem for the team.",
-      inputSchema: {
-        incident_id: z.number().int().positive().describe("Incident ID"),
-        submission_id: postmortemSubmissionIDSchema,
-        title: z.string().min(1).describe("Postmortem title"),
-        markdown: z
-          .string()
-          .min(1)
-          .describe("Clean Markdown postmortem body, without metadata comments"),
-        ...postmortemMetadataSchema,
-      },
-    },
-    async ({ incident_id, submission_id, title, markdown, ...metadata }) => {
-      try {
-        const data = await client.post(
-          `/api/v1/incidents/${incident_id}/postmortem/versions/import`,
-          postmortemImportBody({
-            incident_id,
-            submission_id,
-            title,
-            markdown,
-            ...metadata,
-          }),
-        );
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(data) }],
-        };
-      } catch (err) {
-        return {
-          content: [{ type: "text" as const, text: formatError(err) }],
-          isError: true,
-        };
-      }
-    },
-  );
-
-  server.registerTool(
-    "tellagen_update_postmortem",
-    {
-      description:
-        "Legacy import: promote a revised LLM postmortem as the next immutable major version. It needs the current latest postmortem version ID as a concurrency guard. Tellagen snapshots a changed shared draft as a minor version first; use the returned version.id as postmortem_version_id when submitting runbook candidates. For a revision request, use tellagen_submit_postmortem_revision_proposal instead.",
-      inputSchema: {
-        incident_id: z.number().int().positive().describe("Incident ID"),
-        postmortem_version_id: z
-          .number()
-          .int()
-          .positive()
-          .describe("Current latest immutable postmortem version ID"),
-        submission_id: postmortemSubmissionIDSchema,
-        title: z
-          .string()
-          .min(1)
-          .describe("Title for the new LLM postmortem version"),
-        markdown: z
-          .string()
-          .min(1)
-          .describe("Clean replacement Markdown postmortem body"),
-        ...postmortemMetadataSchema,
-      },
-    },
-    async ({
-      incident_id,
-      postmortem_version_id,
-      submission_id,
-      title,
-      markdown,
-      ...metadata
-    }) => {
-      try {
-        const data = await client.post(
-          `/api/v1/incidents/${incident_id}/postmortem/versions/import`,
-          postmortemImportBody({
-            incident_id,
-            postmortem_version_id,
-            submission_id,
-            title,
-            markdown,
-            ...metadata,
-          }),
-        );
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(data) }],
-        };
-      } catch (err) {
-        return {
-          content: [{ type: "text" as const, text: formatError(err) }],
-          isError: true,
-        };
-      }
-    },
-  );
-
-  server.registerTool(
     "tellagen_post_timeline_event",
     {
       description:
-        "Create a timeline event on an incident for a fact with a time, such as a deploy, a mitigation, customer impact or a verification. Title and body are required. When you have numbers, build a figure with tellagen_build_figure (placement timeline_block) and pass it in blocks. Returns the created event. To put an existing finding on the timeline, use tellagen_promote_finding.",
+        "Create a timeline event on an incident for a fact with a time, such as a deploy, a mitigation, customer impact or a verification. Title and body are required. When you have numbers, build a figure with tellagen_build_figure (placement timeline_block) and pass it in blocks. Returns the created event. A second call with the same input within 24 hours returns the first event and creates nothing. To put an existing finding on the timeline, use tellagen_promote_finding.",
       inputSchema: {
         incident_id: z.number().int().positive().describe("Incident ID"),
         ...timelineMutationSchema,
@@ -383,17 +218,19 @@ export function registerTimelineTools(
           .string()
           .min(1)
           .describe("What happened, in one or two sentences"),
+        idempotency_key: idempotencyKeySchema,
       },
     },
-    async ({ incident_id, ...input }) => {
+    async ({ incident_id, idempotency_key, ...input }) => {
       try {
         const { params, notice } = await blocksForBackend(client, input);
-        const data = await client.post(
-          `/api/v1/incidents/${incident_id}/timeline`,
-          definedBody(params),
-        );
+        const body = definedBody(params);
+        // A repeat of the same event returns the first one, never a second.
+        const idempotencyKey = idempotency_key ?? createIdempotencyKey("mcp-timeline-", [incident_id, body]);
+        const data = await client.post(`/api/v1/incidents/${incident_id}/timeline`, body, { idempotencyKey });
+        const notices = [notice, replayNotice(data, "event", "event")].filter(Boolean).join(" ");
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(withNotice(data, notice)) }],
+          content: [{ type: "text" as const, text: JSON.stringify(withNotice(data, notices || undefined)) }],
         };
       } catch (err) {
         return {
@@ -448,9 +285,13 @@ export function registerTimelineTools(
     async ({ timeline_event_id, ...input }) => {
       try {
         const { params, notice } = await blocksForBackend(client, input);
-        const data = await client.patch(
+        // Tellagen refuses a key's update with no version of the event.
+        const data = await patchWithRevision(
+          client,
+          `/api/v1/timeline/${timeline_event_id}`,
           `/api/v1/timeline/${timeline_event_id}`,
           definedBody(params),
+          revisionOf("event"),
         );
         return {
           content: [{ type: "text" as const, text: JSON.stringify(withNotice(data, notice)) }],

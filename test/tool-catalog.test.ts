@@ -112,17 +112,50 @@ describe("tool names and descriptions", () => {
     );
   });
 
-  it("marks the legacy postmortem writers and names the proposal tool", async () => {
+  it("has no legacy postmortem import tool, and names the proposal tool for a revision request", async () => {
     const byName = new Map(
       (await listTools()).map((tool) => [tool.name, tool.description ?? ""]),
     );
 
-    for (const name of ["tellagen_post_postmortem", "tellagen_update_postmortem"]) {
-      expect(byName.get(name), name).toMatch(/^Legacy import/);
-      expect(byName.get(name), name).toContain(
-        "tellagen_submit_postmortem_revision_proposal",
-      );
+    expect(byName.has("tellagen_post_postmortem")).toBe(false);
+    expect(byName.has("tellagen_update_postmortem")).toBe(false);
+    expect(byName.get("tellagen_get_postmortem_revision_request")).toContain(
+      "tellagen_submit_postmortem_revision_proposal",
+    );
+  });
+
+  it("puts all four annotation hints on every listed tool, also the enable and sign-in tools", async () => {
+    const tools = await listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["tellagen_enable_toolset", "tellagen_sign_in"]),
+    );
+    for (const tool of tools) {
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) {
+        expect(typeof tool.annotations?.[hint], `${tool.name} ${hint}`).toBe("boolean");
+      }
     }
+  });
+
+  it("marks the two reads of the response set read-only, and each propose tool as a repeatable write", async () => {
+    const byName = new Map((await listTools()).map((tool) => [tool.name, tool.annotations!]));
+    for (const name of [
+      "tellagen_get_incident_brief",
+      "tellagen_preview_situation_report",
+      "tellagen_list_proposals",
+      "tellagen_get_status_update_share_options",
+    ]) {
+      expect(byName.get(name), name).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
+    }
+    for (const name of [
+      "tellagen_propose_severity",
+      "tellagen_propose_status",
+      "tellagen_propose_role",
+      "tellagen_propose_status_update",
+    ]) {
+      expect(byName.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    }
+    // Reading and posting the situation report are two tools.
+    expect(byName.get("tellagen_post_situation_report")).toMatchObject({ readOnlyHint: false });
   });
 });
 

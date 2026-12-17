@@ -99,10 +99,18 @@ export function pluginVersion(env: Record<string, string | undefined> = process.
   return cleanIdentityValue(env[PLUGIN_VERSION_ENV], MAX_VERSION);
 }
 
-/** This computer's name, cleaned for a header. Empty when it has none. */
-export function computerName(): string {
+export const COMPUTER_NAME_ENV = "TELLAGEN_COMPUTER_NAME";
+
+/**
+ * This computer's name, cleaned for a header. Empty when it has none.
+ * `TELLAGEN_COMPUTER_NAME` wins over the host name, so a container keeps one
+ * name across restarts. An empty value falls back to the host name.
+ */
+export function computerName(env: Record<string, string | undefined> = process.env, host: () => string = hostname): string {
+  const named = cleanIdentityValue(env[COMPUTER_NAME_ENV], MAX_COMPUTER);
+  if (named) return named;
   try {
-    return cleanIdentityValue(hostname(), MAX_COMPUTER);
+    return cleanIdentityValue(host(), MAX_COMPUTER);
   } catch {
     return "";
   }
