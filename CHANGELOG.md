@@ -2,7 +2,7 @@
 
 All notable changes to `@tellagen/mcp-server` are in this file. The newest version is first. Each heading is `## <version> - <date>`; the release workflow copies the section of the tagged version into the GitHub release.
 
-## 0.13.0 - Unreleased
+## 0.13.0 - 2026-12-17
 
 ### Added
 
@@ -21,18 +21,6 @@ All notable changes to `@tellagen/mcp-server` are in this file. The newest versi
 - The listener follows the workspace feed. With a `feed` setting in `listen.json` (`events`: 1 to 3 of `incident.created`, `suggestion.decided` and `status_update.due`; `max_starts_per_hour`, 1 to 30, default 6; `time_limit_minutes`, 5 to 60, default 15), it starts a second long poll on `GET /api/v1/events` and starts the client for an incident that was declared, for a proposal of an agent that a person decided, and for a status update that is due. The feed runs only for an agent key, which the listener learns from `GET /api/v1/auth/capabilities`; for any other key it prints one line and takes diagnosis runs as before.
 - The cursor is kept in `~/.tellagen/listen/feed-cursor.json` (mode 600) with the last 500 event IDs. Each request that has a cursor sends `max_age_ms=900000`, and a start checks the age of its event again and drops one that Tellagen stored more than 15 minutes ago (`stored_at`, or `timestamp` from an older Tellagen). An event with no usable time is skipped. Up to 20 events that wait for a free place are saved in the same file, checked again when the file is read, and started at most once after a restart. The start times of the last hour are saved there too, so a restart keeps the limits. A hidden ticket, a proposal of Tellagen's own AI, a second event for one incident inside 10 minutes and a start over the limit of the hour start nothing. A feed start counts toward `max_runs`. The key of an event is the number of the incident, which the prompt holds with a proposal number, an enum value and a time that matched a strict pattern. It holds no reference and no text of the event. The reference is shown in a line or in `--status` only when it has a safe form. A feed start may call the read tools of the `diagnosis` and `incidents` sets, `tellagen_list_proposals`, `tellagen_get_status_update_share_options` and the propose tools. It may call no other tool that writes, also not the ones that a diagnosis run uses. Every other Tellagen tool is on its deny list, so an allow rule in the settings of the person or in `extra_allowed_tools` does not bring one back. The shell rule, the guard and the canary are the same as for a run. The feed answer has `agents_paused`. While it is true the listener starts no client from the feed, says so once, and says so in `listen --status`. The listener sets `TELLAGEN_TOOLSETS=diagnosis,incidents,response` for a feed start only, and `listen/mcp.json` passes it on to the Tellagen server of the container with `${TELLAGEN_TOOLSETS:-diagnosis,incidents}`. `listen --status` shows the feed, the age of the cursor and the last five feed starts. The guide part `resource://tellagen/guide/events` says what each event asks.
 
-### Changed
-
-- `tellagen_update_incident` names `tellagen_propose_status` and `tellagen_propose_severity` in its description, in place of "Tell the person what you found and let them decide".
-- The server has 66 tools in six toolsets. The server instructions stay under 600 words.
-- The listener prints an error message of the network or of Tellagen as one line, without control characters.
-
-### Removed
-
-- `tellagen_post_postmortem` and `tellagen_update_postmortem`, the two legacy document imports, and their code. They wrote a postmortem version with no request of a person. Use `tellagen_submit_postmortem_revision_proposal`: a person applies the proposal. The import route of the Tellagen API is not removed.
-
-## 0.12.1 - Unreleased
-
 ### Fixed
 
 - `tellagen_update_incident` and `tellagen_update_timeline_event` work with an API key again. Tellagen refuses an update by a key that does not send the version of the record (HTTP 428 `precondition_required`), and this server never sent it. Both tools now read the record first and send its `revision` in the `If-Tellagen-Resource-Version` header. When the record changed between the read and the write (HTTP 412 `precondition_failed`), they read it once more and send the change once more. A second 412 is returned with a hint to read the record again. A Tellagen whose read has no `revision` gets the update with no header, as before.
@@ -41,7 +29,15 @@ All notable changes to `@tellagen/mcp-server` are in this file. The newest versi
 
 ### Changed
 
-- The pinned Tellagen contract bundle is now 2026-12-09.3. It adds the gap state of a coverage entry (`coverage_gap_states_v1`), and the alert episode, the alert post and the grade of a run. This server does not send or read them yet.
+- `tellagen_update_incident` names `tellagen_propose_status` and `tellagen_propose_severity` in its description, in place of "Tell the person what you found and let them decide".
+- The server has 66 tools in six toolsets. The server instructions stay under 600 words.
+- The listener prints an error message of the network or of Tellagen as one line, without control characters.
+- The pinned Tellagen contract bundle is now 2026-12-10.1. It adds the gap state of a coverage entry (`coverage_gap_states_v1`), the alert episode, the alert post and the grade of a run, the guidance for context pages, and workflow targets of fix options (`fix_workflow_v1`). This server does not send or read them yet. It accepts a workflow target in `tellagen_build_fix_option` and says to leave it out, because it does not advertise `fix_workflow_v1`: Tellagen removes such a target (`fix_workflow_removed`) and keeps the option as a plain action.
+- `contracts/mcp-protocol.json` lists `GET /api/v1/events`, the route of the workspace feed.
+
+### Removed
+
+- `tellagen_post_postmortem` and `tellagen_update_postmortem`, the two legacy document imports, and their code. They wrote a postmortem version with no request of a person. Use `tellagen_submit_postmortem_revision_proposal`: a person applies the proposal. The import route of the Tellagen API is not removed.
 
 ## 0.12.0 - 2026-12-06
 
