@@ -1,7 +1,8 @@
 {
   "title": "Diagnosis result: ways to fix it (fix_options)",
-  "description": "How to fill result_summary.fix_options. A diagnosis should lead with how to fix it. The options are alternatives a person picks from, not a to-do list. A client sends them only when server_capabilities lists fix_options_v1 and the client advertised fix_options_v1 at pickup. A client that did not advertise it has its options removed with a warning. Tellagen never runs a fix, never writes to a code host and never posts to a vendor: the client proposes and a person decides. The client never sends a label, an address or an action type; Tellagen works out what each button does from the kind of the option and its one target.",
+  "description": "How to fill result_summary.fix_options. A diagnosis should lead with how to fix it. The options are alternatives a person picks from, not a to-do list. A client sends them only when server_capabilities lists fix_options_v1 and the client advertised fix_options_v1 at pickup. A client that did not advertise it has its options removed with a warning. Tellagen never runs a fix, never writes to a code host and never posts to a vendor: the client proposes and a person decides. The client never sends a label, an address or an action type; Tellagen works out what each button does from the kind of the option and its one target. A workflow target (fix_workflow_v1) names a GitHub Actions workflow the customer runs, with the values of a gh workflow run line of a runbook step frozen at pickup; Tellagen dispatches nothing.",
   "x-capability": "fix_options_v1",
+  "x-workflow-capability": "fix_workflow_v1",
   "x-limits": {
     "options_max": 5,
     "id_max_chars": 32,
@@ -15,23 +16,32 @@
     "read_refs_max": 6,
     "diff_changed_lines_max": 6,
     "issue_title_max_chars": 200,
-    "issue_body_max_chars": 2000
+    "issue_body_max_chars": 2000,
+    "workflow_inputs_max": 10,
+    "workflow_check_label_max_chars": 40,
+    "workflow_hold_minutes_min": 5,
+    "workflow_hold_minutes_max": 30,
+    "workflow_undo_note_max_chars": 160,
+    "workflow_step_text_max_chars": 300
   },
   "x-enums": {
     "kind": ["permanent_fix", "mitigation", "hand_off", "leave_as_is"],
     "where": ["our_code", "our_config", "infra", "vendor", "other_team"],
     "state": ["offered", "no_effect", "not_recommended"],
     "effort": ["small", "medium", "large"],
-    "risk": ["low", "medium", "high"]
+    "risk": ["low", "medium", "high"],
+    "act": ["restart", "rollback", "scale", "flag", "other"],
+    "check_op": ["above", "below"]
   },
   "x-handlers": {
     "create_action": "Creates an action item on the incident. Label: Create action.",
     "vendor_issue": "Drafts an issue for a vendor of the reviewed catalog. Label: Draft the <vendor> issue. A vendor that is not in the catalog gets: Copy the issue text, and no link.",
     "hand_off": "Creates an action item for the team the problem belongs to. Label: Hand off to <team>…",
     "assign_rollback": "Creates an action item that asks a person to roll back to the last good deployment. Label: Assign rollback to…",
-    "close": "Closes the ticket as expected behavior, after a person confirms. Label: Close as expected behavior…"
+    "close": "Closes the ticket as expected behavior, after a person confirms. Label: Close as expected behavior…",
+    "approve_workflow": "Asks a person to approve a workflow that Tellagen checked against its runbook step. Label by act: Approve restart, Approve rollback, Approve scaling, Approve flag change, Approve run. Tellagen dispatches nothing."
   },
-  "x-server-owned": ["handler", "label", "not_checked_against_code", "vendor.display_name", "hand_off.team_name", "rollback.resolved"],
+  "x-server-owned": ["handler", "label", "not_checked_against_code", "vendor.display_name", "hand_off.team_name", "rollback.resolved", "workflow.resolved"],
   "x-warnings": {
     "fix_option_unread_file": "A change names a file that is not in this run's trace or evidence. It cannot be recommended and is shown as not checked against your code. Read the file before you propose a change to it.",
     "fix_option_without_verify": "The option has no sentence that says how a person checks that it worked.",
@@ -42,10 +52,11 @@
     "hand_off_without_target": "A hand-off option names neither a team nor a vendor.",
     "fix_option_dropped": "An option was removed: over the limit, an unknown value, no title, no reason for a state that needs one, more than one target, or a target that is not valid.",
     "fix_option_recommends_when_not_sure": "The verdict is not_sure. A diagnosis that is not sure recommends nothing.",
-    "change_step_without_runbook": "A step that changes a system (deploy, rollback, restart, scale, a flag, a purge) has no runbook step a person wrote behind it, so it was removed. Read-only verify commands stay."
+    "change_step_without_runbook": "A step that changes a system (deploy, rollback, restart, scale, a flag, a purge) has no runbook step a person wrote behind it, so it was removed. Read-only verify commands stay.",
+    "fix_workflow_removed": "The workflow target was removed and the option stays as a plain action. The reasons, checked in this order: the client did not advertise fix_workflow_v1; a workflow belongs to an offered mitigation or permanent fix; no runbook step of this run names a workflow; the workflow does not match the runbook step; an input is not a value Tellagen can check; the GitHub App does not cover the repository of the workflow; a workflow is offered only for a verdict of real problem; log text alone does not support a workflow; the workflow has no read-only check; the workflow has no note on what cannot be undone; this workflow did not help in this incident, and no new finding supports it."
   },
   "x-errors": {
-    "fix_option_invalid": "400. A client that advertised fix_options_v1 sent an unknown kind, where, state, effort or risk."
+    "fix_option_invalid": "400. A client that advertised fix_options_v1 sent an unknown kind, where, state, effort or risk, or a client that advertised fix_workflow_v1 sent an unknown workflow act or check op."
   },
   "x-guidance": [
     "Lead with how to fix it. Give 2 to 5 options and recommend at most one. The recommended option is an offered one.",
@@ -57,7 +68,9 @@
     "A rollback names a change ref of the same result with the role last_good and the kind deployment or release. You cannot know how the team rolls back. Name a runbook step only when the pickup showed one; otherwise leave runbook_ref out. Never write a deploy, rollback, restart, scale, flag or purge command yourself.",
     "A verify command is read-only. Say in verify.text what the person should see.",
     "When the verdict is not_sure, recommend nothing.",
-    "Leave as is closes the ticket as expected behavior. Recommend it only when the verdict is not a real problem, the case is not a held expected behavior, and customer impact is verified as none."
+    "Leave as is closes the ticket as expected behavior. Recommend it only when the verdict is not a real problem, the case is not a held expected behavior, and customer impact is verified as none.",
+    "Name a workflow {runbook_ref, act, repo, workflow_file, ref, inputs, check, undo_note} only when server_capabilities lists fix_workflow_v1 and a runbook step of the pickup ends with a line of the form: gh workflow run <file> --repo <owner>/<name> --ref <branch> -f <name>=<value>. Send the file, the repository, the branch and the input names of that line and no others. A literal input is the literal of the line. A placeholder input is filled from the incident: {service} is its service, {region} its one region, {environment} the environment of a deployment of the service.",
+    "A workflow belongs to an offered mitigation or permanent fix of a real problem. Cite a finding with runtime evidence that is not log text alone, give a read-only verify command and a check on a query of the run (command_id, label, op, value, unit, hold_minutes), and say in undo_note what the run cannot undo. Tellagen never runs the workflow: a person approves it."
   ],
   "x-examples": {
     "good": {
@@ -103,6 +116,28 @@
           "effort": "small",
           "risk": "low",
           "verify": { "text": "Tracking events keep arriving in the product analytics." }
+        },
+        {
+          "id": "restart-workers",
+          "kind": "mitigation",
+          "where": "infra",
+          "state": "offered",
+          "title": "Restart the checkout workers",
+          "trade_offs": ["Jobs in flight are retried once"],
+          "effort": "small",
+          "risk": "medium",
+          "verify": { "text": "The queue depth falls under 500 within ten minutes.", "command": "kubectl get pods -n checkout -l app=checkout-worker" },
+          "finding_ids": [104],
+          "workflow": {
+            "runbook_ref": { "runbook_id": 31, "version": 4, "step_index": 2 },
+            "act": "restart",
+            "repo": "harbor-labs/platform-ops",
+            "workflow_file": "restart-service.yml",
+            "ref": "main",
+            "inputs": { "service": "checkout-worker", "environment": "prod-eu" },
+            "check": { "command_id": "queue-depth", "label": "Queue depth", "op": "below", "value": 500, "unit": "jobs", "hold_minutes": 10 },
+            "undo_note": "Jobs in flight on the old pods are retried; a retried job runs twice."
+          }
         }
       ]
     },

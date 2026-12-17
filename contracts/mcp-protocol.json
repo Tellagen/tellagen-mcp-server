@@ -106,6 +106,14 @@
       "error_codes": ["too_many_waiting_requests", "rate_limited"]
     },
     {
+      "method": "GET",
+      "path": "/api/v1/events",
+      "query": ["after", "limit", "max_age_ms", "types", "wait"],
+      "request_fields": [],
+      "response_fields": ["events", "events.event_id", "events.name", "events.timestamp", "events.stored_at", "events.data", "cursor", "next_poll_ms", "truncated", "agents_paused"],
+      "error_codes": ["invalid_cursor", "invalid_event_type", "agent_platform_disabled", "rate_limited", "too_many_waiting_requests"]
+    },
+    {
       "method": "POST",
       "path": "/api/v1/investigations/{id}/pickup",
       "request_fields": [

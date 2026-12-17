@@ -19,6 +19,8 @@ export const FIX_WHERE = ["our_code", "our_config", "infra", "vendor", "other_te
 export const FIX_STATES = ["offered", "no_effect", "not_recommended"] as const;
 export const FIX_EFFORT = ["small", "medium", "large"] as const;
 export const FIX_RISK = ["low", "medium", "high"] as const;
+export const FIX_WORKFLOW_ACTS = ["restart", "rollback", "scale", "flag", "other"] as const;
+export const FIX_CHECK_OPS = ["above", "below"] as const;
 
 /** The limits of the contract (fix-options.guidance.json, x-limits). */
 export const FIX_LIMITS = {
@@ -35,6 +37,12 @@ export const FIX_LIMITS = {
   diff_changed_lines_max: 6,
   issue_title_max_chars: 200,
   issue_body_max_chars: 2000,
+  workflow_inputs_max: 10,
+  workflow_check_label_max_chars: 40,
+  workflow_hold_minutes_min: 5,
+  workflow_hold_minutes_max: 30,
+  workflow_undo_note_max_chars: 160,
+  workflow_step_text_max_chars: 300,
 } as const;
 
 const readRefSchema = z
@@ -66,14 +74,48 @@ const vendorSchema = z
 
 const handOffSchema = z.object({ team_id: z.number().int().positive() }).strict();
 
+const runbookRefSchema = z
+  .object({ runbook_id: z.number().int().positive(), version: z.number().int().positive(), step_index: z.number().int().min(0) })
+  .strict();
+
 const rollbackSchema = z
   .object({
     change_ref_id: z.string().trim().min(1).max(64).describe("The id of a change ref of this result with the role last_good and the kind deployment or release"),
-    runbook_ref: z
-      .object({ runbook_id: z.number().int().positive(), version: z.number().int().positive(), step_index: z.number().int().min(0) })
-      .strict()
+    runbook_ref: runbookRefSchema
       .optional()
       .describe("A runbook step a person wrote, only when the pickup showed one. Leave it out otherwise: you cannot know how the team rolls back."),
+  })
+  .strict();
+
+/**
+ * A workflow target (fix_workflow_v1): the values of a gh workflow run line of
+ * a runbook step frozen at pickup. This server does not advertise
+ * fix_workflow_v1 yet, so Tellagen removes the target (fix_workflow_removed)
+ * and keeps the option as a plain action. The schema follows the contract so
+ * that a result with a workflow still parses.
+ */
+const workflowSchema = z
+  .object({
+    runbook_ref: runbookRefSchema.describe("The runbook step whose gh workflow run line names this workflow"),
+    act: z.enum(FIX_WORKFLOW_ACTS),
+    repo: z.string().trim().min(1).max(200).describe("owner/name, as the runbook line says"),
+    workflow_file: z.string().trim().min(1).max(200),
+    ref: z.string().trim().min(1).max(120),
+    inputs: z
+      .record(z.string().trim().min(1).max(64), z.string().max(FIX_LIMITS.workflow_step_text_max_chars))
+      .refine((inputs) => Object.keys(inputs).length <= FIX_LIMITS.workflow_inputs_max, `at most ${FIX_LIMITS.workflow_inputs_max} inputs`)
+      .optional(),
+    check: z
+      .object({
+        command_id: z.string().trim().min(1).max(64).describe("A query of this run"),
+        label: z.string().trim().min(1).max(FIX_LIMITS.workflow_check_label_max_chars),
+        op: z.enum(FIX_CHECK_OPS),
+        value: z.number(),
+        unit: z.string().trim().min(1).max(32).optional(),
+        hold_minutes: z.number().int().min(FIX_LIMITS.workflow_hold_minutes_min).max(FIX_LIMITS.workflow_hold_minutes_max),
+      })
+      .strict(),
+    undo_note: z.string().trim().min(1).max(FIX_LIMITS.workflow_undo_note_max_chars).describe("What the run cannot undo"),
   })
   .strict();
 
@@ -101,6 +143,7 @@ const fixOptionBase = z
     vendor: vendorSchema.optional(),
     hand_off: handOffSchema.optional(),
     rollback: rollbackSchema.optional(),
+    workflow: workflowSchema.optional().describe("Leave it out: this server does not advertise fix_workflow_v1, so Tellagen removes it (fix_workflow_removed)."),
   })
   .strict();
 
@@ -216,6 +259,9 @@ export function buildFixOption(input: FixOptionInput): BuildFixOptionResult {
           : "read_refs does not list the file of this change, so it is shown as not checked against your code.",
       );
     }
+  }
+  if (option.workflow) {
+    notes.push("This server does not advertise fix_workflow_v1, so Tellagen removes the workflow (fix_workflow_removed) and keeps the option as a plain action. Leave workflow out.");
   }
   if (option.kind === "leave_as_is" && option.recommended) {
     notes.push("Leave as is closes the ticket as expected behavior once a person confirms. Recommend it only when the verdict is not a real problem and customer impact is verified as none (leave_as_is_with_exposure).");
