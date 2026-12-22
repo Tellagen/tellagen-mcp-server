@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TellagenClient } from "../client.js";
-import { formatError } from "../errors.js";
+import { formatError, SEARCH_FILTER_SYNTAX } from "../errors.js";
+import { untrusted } from "./response-common.js";
 
 function withQuery(path: string, params: URLSearchParams): string {
   const query = params.toString();
@@ -80,8 +81,11 @@ export function registerContextTools(
         "Search the workspace for incidents, timeline events, issues, services and related records. Use it when you do not know an ID. Returns matching records with their types. It changes nothing.",
       inputSchema: {
         q: z.string().min(2).optional().describe("Search query"),
-        filters: z.string().optional().describe("Advanced filter string"),
-        types: z.array(z.string()).optional(),
+        filters: z.string().optional().describe(SEARCH_FILTER_SYNTAX),
+        types: z
+          .array(z.string())
+          .optional()
+          .describe("Record types: incident, timeline, message, investigation, finding, action, customer, comment, postmortem, runbook, service"),
         incident_id: z.number().int().positive().optional(),
         limit: z.number().int().min(1).max(100).optional(),
         offset: z.number().int().min(0).optional(),
@@ -116,7 +120,7 @@ export function registerContextTools(
 
         const data = await client.get(withQuery("/api/v1/search", params));
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          content: [{ type: "text" as const, text: JSON.stringify(untrusted(data)) }],
         };
       } catch (err) {
         return {

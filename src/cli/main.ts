@@ -13,6 +13,8 @@ Commands
   listen       Take diagnosis runs that wait in Tellagen and run them with your AI client, with no window.
   doctor       Find why an AI client cannot see a tool, from its config files. Reads only; --report sends names and statuses.
   kubernetes   Set up a read-only Kubernetes server for diagnosis: "kubernetes setup" writes its settings, adds it to your client and checks what it can do.
+  api          Call the REST API with the sign-in of this computer: "api GET /api/v1/incidents".
+  events       Print the events of the workspace feed, one JSON object on each line, and wait for more.
   trace-hook   Record one tool call of a client hook as a step of the open run (reads the hook event on standard input).
 
 Settings: TELLAGEN_API_KEY and TELLAGEN_API_URL win over a stored sign-in. TELLAGEN_HOME moves the folder ~/.tellagen.
@@ -52,6 +54,14 @@ export async function runCli(command: string, args: readonly string[], io: CliIo
     case "kubernetes": {
       const { kubernetesCommand } = await import("./kubernetes.js");
       return kubernetesCommand(args, io);
+    }
+    case "api": {
+      const { apiCommand } = await import("./api.js");
+      return apiCommand(args, io);
+    }
+    case "events": {
+      const { eventsCommand } = await import("./api.js");
+      return eventsCommand(args, io);
     }
     case "trace-hook": {
       const { traceHookCommand } = await import("./trace-hook.js");

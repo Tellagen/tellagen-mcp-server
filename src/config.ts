@@ -5,6 +5,8 @@ export interface ServerConfig {
   apiKey: string;
   apiUrl: string;
   toolsets: ToolsetSelection;
+  /** The person named the toolsets, so the server never changes them by itself. */
+  toolsetsChosen: boolean;
   stateDir: string;
   /** A setting that was wrong and was replaced by its default, in plain words. */
   warnings: string[];
@@ -44,6 +46,7 @@ export function readConfig(
     apiKey: (env.TELLAGEN_API_KEY ?? "").trim(),
     apiUrl: (env.TELLAGEN_API_URL ?? "").trim(),
     toolsets: selection,
+    toolsetsChosen: (toolsets ?? "").trim().length > 0,
     stateDir: (env.TELLAGEN_STATE_DIR ?? "").trim() || defaultStateDir(),
     warnings,
   };

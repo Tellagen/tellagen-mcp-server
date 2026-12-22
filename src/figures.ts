@@ -985,15 +985,15 @@ const statsInput = statsBase.extend({
     .describe(STATS_ITEMS_NOTE),
 });
 
-const promTime = z.union([z.string(), z.number()]);
-const promValue = z.union([z.string(), z.number(), z.null()]);
+// A [time, value] pair. Not z.tuple: its JSON Schema (an array under "items") is not valid 2020-12.
+const promPair = z.array(z.union([z.string(), z.number(), z.null()])).length(2);
 
 /** One series of a Prometheus range result. */
 const prometheusSeries = z
   .object({
     metric: z.record(z.string(), z.unknown()).optional(),
     values: z
-      .array(z.union([z.tuple([promTime, promValue]), samplePoint]))
+      .array(z.union([promPair, samplePoint]))
       .min(1)
       .max(5000),
   })

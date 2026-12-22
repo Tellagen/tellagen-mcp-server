@@ -11,6 +11,7 @@ import {
 } from "./identity.js";
 import { RunStateStore, type RunState, workspaceKey } from "./run-state.js";
 import { cleanSourceBases, type SourceBase } from "./source-bases.js";
+import type { KeyKind } from "./tools/catalog.js";
 import { MCP_SERVER_VERSION } from "./version.js";
 
 /** The run this MCP server process picked up. */
@@ -52,6 +53,8 @@ export class Session {
   state: RunStateStore;
   identity: ClientIdentity | undefined;
   toolsets: ToolsetSwitch | undefined;
+  /** The kind of the API key, once Tellagen has said it. */
+  keyKind: KeyKind | undefined;
   /**
    * Puts a yes or no question to the person through the client. True is a
    * yes, false a no, and undefined means the client cannot ask, so the model

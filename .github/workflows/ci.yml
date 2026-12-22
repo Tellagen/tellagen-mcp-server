@@ -40,6 +40,33 @@ jobs:
       - name: The built server starts with no key and lists its tools
         run: node scripts/smoke.mjs
 
+  # The server reads private parts of the MCP SDK (the request handlers and the
+  # registered tools), so a later 1.x can break it with no change here.
+  newest-sdk:
+    name: Test on the newest MCP SDK 1.x
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Take the newest 1.x of the SDK
+        run: npm install --no-save @modelcontextprotocol/sdk@^1 && npm ls @modelcontextprotocol/sdk
+      - name: Typecheck
+        run: npm run lint
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: The built server starts with no key and lists its tools
+        run: node scripts/smoke.mjs
+
   contracts:
     name: Contract with Tellagen
     runs-on: ubuntu-latest

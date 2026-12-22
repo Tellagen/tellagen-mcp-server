@@ -107,7 +107,7 @@ describe("SKILL.md result_summary example", () => {
   });
 
   it("holds exactly the keys the guide calls required, and the tool refuses one without each of them", () => {
-    const required = ["conclusion", "likely_cause_label", "customer_impact", "confidence_percent", "signals_checked", "takeaways"];
+    const required = ["conclusion", "customer_impact", "confidence_percent"];
     for (const key of required) {
       expect(section("### Minimal result_summary"), key).toContain(`| \`${key}\``);
       const { [key]: _removed, ...without } = minimal!;
@@ -116,12 +116,12 @@ describe("SKILL.md result_summary example", () => {
     }
     const optional = { ...minimal! } as Record<string, unknown>;
     for (const key of required) delete optional[key];
-    expect(Object.keys(optional).sort()).toEqual(["assessment", "causal_paths"]);
+    expect(Object.keys(optional).sort()).toEqual(["assessment", "causal_paths", "likely_cause_label", "takeaways"]);
   });
 
-  it("names the four keys of conclusion and the values of diagnosis_state that the tool accepts", () => {
+  it("names the key of conclusion and the values of diagnosis_state that the tool accepts", () => {
     const conclusion = Object.keys((minimal!.conclusion as object)).sort();
-    expect(conclusion).toEqual(["eyebrow", "sentence", "show_new_investigation_cta", "tone"]);
+    expect(conclusion).toEqual(["sentence"]);
     for (const state of ["confirmed", "likely", "incomplete", "inconclusive", "unknown"]) {
       expect(section("### Minimal result_summary"), state).toContain(`\`${state}\``);
       const parsed = schema.safeParse({

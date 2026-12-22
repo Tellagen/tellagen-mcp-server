@@ -54,6 +54,20 @@ export function cleanIdentityValue(value: unknown, max = 100): string {
     .trim();
 }
 
+/**
+ * The clients that look for a tool when they need it and do not put every
+ * tool into the model's context. For them a hidden toolset saves nothing and
+ * only hides tools.
+ */
+const SEARCHES_FOR_TOOLS: ReadonlySet<string> = new Set(["claude-code", "codex"]);
+
+/** Whether this client searches for tools. Claude Code can be told not to, and then it loads them all. */
+export function searchesForTools(identity: ClientIdentity | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  if (!identity || !SEARCHES_FOR_TOOLS.has(identity.name)) return false;
+  const setting = (env.ENABLE_TOOL_SEARCH ?? "").trim().toLowerCase();
+  return !(identity.name === "claude-code" && (setting === "false" || setting === "0"));
+}
+
 /** The identity from the `clientInfo` of the MCP handshake, if it has a name. */
 export function identityFromClientInfo(info: unknown): ClientIdentity | undefined {
   if (typeof info !== "object" || info === null) return undefined;

@@ -1,0 +1,43 @@
+name: Clients
+
+# Real Claude Code and Codex against a fake model on the runner. It needs no
+# secret and no account. The versions are pinned, so a new release of a client
+# fails nothing until someone raises a pin here.
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clients-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Claude Code and Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLAUDE_CODE_VERSION: "2.1.330"
+      CODEX_VERSION: "0.147.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Install the clients
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}"
+      - name: What each client gives its model
+        run: npm run test:clients
+        env:
+          TELLAGEN_REQUIRE_CLIENTS: "1"

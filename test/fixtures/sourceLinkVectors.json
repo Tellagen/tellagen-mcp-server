@@ -12,7 +12,19 @@
         "to": "2026-06-18T10:20:00Z",
         "orgId": null
       },
-      "url": "https://grafana.example.com/explore?left=%7B%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22sum(rate(http_requests_total%7Bservice%3D%5C%22checkout%5C%22%7D%5B5m%5D))%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221781772000000%22%2C%22to%22%3A%221781778000000%22%7D%2C%22datasource%22%3A%22prom-uid-1%22%7D"
+      "url": "https://grafana.example.com/explore?schemaVersion=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22prom-uid-1%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22uid%22%3A%22prom-uid-1%22%7D%2C%22expr%22%3A%22sum(rate(http_requests_total%7Bservice%3D%5C%22checkout%5C%22%7D%5B5m%5D))%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221781772000000%22%2C%22to%22%3A%221781778000000%22%7D%7D%7D"
+    },
+    {
+      "name": "datasource type from the source family",
+      "input": {
+        "baseUrl": "https://grafana.customerdomain.net",
+        "datasource": "prom-prod",
+        "datasourceType": "prometheus",
+        "query": "up",
+        "from": "2026-11-04T13:09:00Z",
+        "to": "2026-11-04T15:00:00Z"
+      },
+      "url": "https://grafana.customerdomain.net/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22prom-prod%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22prometheus%22%2C%22uid%22%3A%22prom-prod%22%7D%2C%22expr%22%3A%22up%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221793797740000%22%2C%22to%22%3A%221793804400000%22%7D%7D%7D"
     },
     {
       "name": "loki with no datasource, relative times and no org",
@@ -23,7 +35,7 @@
         "to": "now",
         "orgId": null
       },
-      "url": "https://grafana.example.com/explore?left=%7B%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22%7Bapp%3D%5C%22api%5C%22%7D%20%7C%3D%20%5C%22timeout%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D"
+      "url": "https://grafana.example.com/explore?schemaVersion=1&panes=%7B%22a%22%3A%7B%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22%7Bapp%3D%5C%22api%5C%22%7D%20%7C%3D%20%5C%22timeout%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D%7D"
     },
     {
       "name": "sub-path install with an org",
@@ -34,7 +46,7 @@
         "from": "2026-06-18T08:40:00Z",
         "orgId": 3
       },
-      "url": "https://tools.example.com/grafana/explore?orgId=3&left=%7B%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22%7Bjob%3D%5C%22worker%5C%22%7D%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221781772000000%22%2C%22to%22%3A%22now%22%7D%2C%22datasource%22%3A%22loki-uid-2%22%7D"
+      "url": "https://tools.example.com/grafana/explore?schemaVersion=1&orgId=3&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki-uid-2%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22uid%22%3A%22loki-uid-2%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22worker%5C%22%7D%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221781772000000%22%2C%22to%22%3A%22now%22%7D%7D%7D"
     },
     {
       "name": "legacy default keeps orgId=1",
@@ -42,7 +54,7 @@
         "baseUrl": "https://grafana.example.com",
         "query": "up"
       },
-      "url": "https://grafana.example.com/explore?orgId=1&left=%7B%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22up%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-1h%22%2C%22to%22%3A%22now%22%7D%7D"
+      "url": "https://grafana.example.com/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22up%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-1h%22%2C%22to%22%3A%22now%22%7D%7D%7D"
     }
   ],
   "exploreRejected": [

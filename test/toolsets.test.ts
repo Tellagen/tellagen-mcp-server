@@ -69,6 +69,7 @@ describe("toolsets", () => {
       "tellagen_amend_investigation",
       "tellagen_pick_up_run_request",
       "tellagen_end_run_request",
+      "tellagen_get_guide",
     ]);
     for (const toolset of TOOLSETS) expect(namesOf(toolset).length, toolset).toBeGreaterThan(0);
   });
@@ -155,7 +156,6 @@ describe("toolsets", () => {
   it("keeps the response set off by default, and lists its tools when it is turned on", async () => {
     const responseTools = namesOf("response");
     expect(responseTools).toEqual([
-      "tellagen_get_incident_brief",
       "tellagen_add_timeline_entry",
       "tellagen_add_action_item",
       "tellagen_add_affected_customer",

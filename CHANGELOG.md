@@ -2,6 +2,47 @@
 
 All notable changes to `@tellagen/mcp-server` are in this file. The newest version is first. Each heading is `## <version> - <date>`; the release workflow copies the section of the tagged version into the GitHub release.
 
+## Unreleased
+
+### Added
+
+- `tellagen_list_incidents` takes `severity`, `service`, `created_from`, `created_to`, `limit` and `cursor`. It answers with short rows, the number of incidents that match and `next_cursor`. An unknown severity is an error that lists the severity keys of the workspace.
+- `tellagen_get_incident_timeline` takes `limit`, `cursor` and `order`. The newest events come first, 30 in one answer. The answer says how many events are not shown.
+- Each tool that takes an incident ID also takes the incident number, such as `INC-...`.
+- Each tool has a `title`.
+- The server lists only the tools that the key can use. It asks `GET /api/v1/auth/capabilities` for the kind and the scopes of the key. For example, only an agent key gets the propose tools. If Tellagen does not answer that question, the server lists every tool, as before.
+- `tellagen_list_similar_incidents`, `tellagen_list_action_items` and `tellagen_get_postmortem` read earlier incidents, follow-up work and submitted postmortems.
+- `tellagen_get_guide` returns the guides as text, for a client that cannot read resources. `schema/<tool name>` gives every field of a tool with a short schema.
+- The prompts `whats-active` and `brief-me`.
+- The commands `api <method> <path>` and `events` call the REST API and follow the workspace feed with the sign-in of the computer. `api` sends the version of a record with `--resource-version`.
+- README: setup for VS Code and Gemini CLI, install links, the Codex start timeout and a privacy section.
+- The release workflow can list a version in the MCP registry. It is off unless the repository variable `MCP_REGISTRY_PUBLISH` is `true`.
+- A CI job runs real Claude Code and Codex against a fake model, and a test checks that each REST path the server calls is in the public OpenAPI file or has a reason not to be.
+
+### Changed
+
+- A tool refuses an argument that it does not have, and names the arguments it takes. Before, the server dropped the argument with no message.
+- If `tellagen_update_incident` gets a `status` or a `severity`, the refusal says what to do. An agent key can use a propose tool. With another key, you ask a person.
+- An error names the next step, for example the toolset to turn on or the values that a severity can have. A network error names the host that did not answer. A refused search filter shows the filter syntax.
+- Results with text that people wrote carry `untrusted_data: true`. These are the incident list, the timeline, one timeline event, its comments and the search.
+- If a run is open on the computer, the line about it comes first in the server instructions. The instructions stay under 4,096 characters.
+- `tellagen_enable_toolset` sends one `tools/list_changed` notice, not one for each tool.
+- The largest write tools list an input schema under 5,000 bytes, so that Codex keeps the field descriptions. The server still checks every field.
+- `tellagen_get_incident` marks its answer as `untrusted_data`.
+- Grafana Explore links use the `panes` format, as the Tellagen web app does.
+- Fields that only the screen uses, such as the tone of a result, are optional. The server fills them.
+- `tellagen_get_incident_brief` is in the `incidents` set, not in `response`, so it is listed by default. A workspace without the agent tools gets an answer that names `tellagen_get_incident`.
+- With no `TELLAGEN_TOOLSETS`, every set is on in Claude Code and Codex, which search for a tool when they need it. In Claude Code with `ENABLE_TOOL_SEARCH=false`, and in other clients, the default stays `diagnosis,incidents`.
+
+### Fixed
+
+- `status: "active"` of `tellagen_list_incidents` lists every unfinished incident. Before, the list was empty.
+- `status: "resolved"` lists every finished incident. This includes closed and cancelled incidents and those in a terminal stage of the workspace.
+- The input schema of `tellagen_build_figure` is valid JSON Schema 2020-12. Some clients refuse a tool list with an invalid schema.
+- The `diagnose` prompt takes a full incident number, such as `INC-20261222-d3d2`.
+- `tellagen_add_action_item` takes a description of at most 2,000 characters, the limit of Tellagen.
+- `server.json` names the version of the npm package, which the MCP registry needs.
+
 ## 0.13.0 - 2026-12-17
 
 ### Added

@@ -10,6 +10,7 @@ import {
   resolveRunId,
 } from "../active-run.js";
 import { withCauseLead } from "../cause-lead.js";
+import { withResultDefaults } from "../result-defaults.js";
 import { codeSourceFound, withCodeLocations } from "../code-locations.js";
 import { rememberSourceBases, sourceBasesOf } from "../source-bases.js";
 import { legacyClientName, pluginVersion, reportedClientName } from "../identity.js";
@@ -231,34 +232,37 @@ export const resultSummarySchema = z
   .object({
     conclusion: z
       .object({
-        tone: z.enum(["success", "warning", "danger", "neutral"]),
-        eyebrow: z.string(),
+        tone: z.enum(["success", "warning", "danger", "neutral"]).optional().describe("Leave it out: Tellagen works it out"),
+        eyebrow: z.string().optional().describe("Leave it out: Tellagen works it out"),
         sentence: z
           .string()
           .describe(
             "The headline claim: 15 words or fewer, one cause. Put numbers and other causes in findings, causal_paths and ruled_out.",
           ),
-        show_new_investigation_cta: z.boolean(),
+        show_new_investigation_cta: z.boolean().optional(),
       })
       .describe("Short human-readable conclusion for the RCA record"),
     likely_cause_label: z
       .string()
+      .optional()
       .describe("One-line likely cause label, or empty if inconclusive"),
     customer_impact: z.object({
       status: z.enum(["none", "degraded", "outage", "unknown"]),
-      verified: z.boolean(),
-      label: z.string(),
+      verified: z.boolean().optional(),
+      label: z.string().optional(),
       evidence_finding_key: z.string().optional(),
     }),
     confidence_percent: z.number().int().min(0).max(100),
-    signals_checked: z.object({
-      checked: z.number().int().min(0),
-      total: z.number().int().min(0),
-      by_source: z.record(z.number().int().min(0)).optional(),
-    }),
+    signals_checked: z
+      .object({
+        checked: z.number().int().min(0),
+        total: z.number().int().min(0),
+        by_source: z.record(z.number().int().min(0)).optional(),
+      })
+      .optional(),
     takeaways: z.array(
       z.object({
-        id: z.string(),
+        id: z.string().optional(),
         title: z.string(),
         body: z.string().optional(),
         description: z.string().optional(),
@@ -266,7 +270,7 @@ export const resultSummarySchema = z
         finding_id: z.string().optional(),
         source_url: z.string().optional(),
       }),
-    ),
+    ).optional(),
     outcome_state: z
       .enum(["successful", "inconclusive", "partial-failure", ""])
       .optional(),
@@ -928,12 +932,12 @@ export async function adaptResultSummary(
   result_summary: unknown,
 ): Promise<{ summary: unknown; notices: string[] }> {
   const notices: string[] = [];
-  let current: unknown = result_summary;
+  // Fill the fields a model may leave out, before anything reads the result.
+  let current: unknown = result_summary === undefined ? undefined : withResultDefaults(result_summary);
   if (result_summary !== undefined) {
-    current = result_summary;
     // The chain, ruled out, coverage and unknowns go only to a backend
     // that advertises diagnosis_structure_v1.
-    const stripped = stripResultStructure(result_summary);
+    const stripped = stripResultStructure(current);
     if (
       stripped.removed.length > 0 &&
       !(await supportsDiagnosisStructure(client, runId))
@@ -1716,7 +1720,7 @@ export function registerInvestigationTools(
     "tellagen_complete_investigation",
     {
       description:
-        'Complete or fail an investigation run. Tellagen checks the result first, when it can: if something is missing, the answer is completed false with every repair at once (the field, what is missing, one example of a valid value), and nothing is changed; fix them and call again. Before you complete a run, post each cause with tellagen_update_cause, build figures with tellagen_build_figure, and post the key moment with tellagen_post_timeline_event. Set status to "completed" when done, or "failed" with a failure_reason if the investigation could not finish. Write the headline claim (result_summary.conclusion.sentence) in 15 words or fewer, with one cause, for example "The checkout pool size of 5 ran out of database connections at 14:02." and not a long sentence that lists the checks you made; the detail goes in the findings. Include result_summary for the shared RCA record whenever possible: causal_paths (2 to 4 steps, each citing finding_ids and a figure), ruled_out, coverage and unknowns, and for a regression or CI failure change_refs (the regression_source, the fix and the verified_by runs after it). The response carries the backend warnings[] verbatim and, only when there are warnings, a one-line warnings_summary; read it and name anything you could not fix in your report. result_summary must have conclusion, likely_cause_label, customer_impact, confidence_percent, signals_checked and takeaways, and should have assessment.diagnosis_state. The result can only propose a cause. A person accepts or rejects the root cause in Tellagen, and an API key cannot do it.',
+        'Complete or fail an investigation run. Tellagen checks the result first, when it can: if something is missing, the answer is completed false with every repair at once (the field, what is missing, one example of a valid value), and nothing is changed; fix them and call again. Before you complete a run, post each cause with tellagen_update_cause, build figures with tellagen_build_figure, and post the key moment with tellagen_post_timeline_event. Set status to "completed" when done, or "failed" with a failure_reason if the investigation could not finish. Write the headline claim (result_summary.conclusion.sentence) in 15 words or fewer, with one cause, for example "The checkout pool size of 5 ran out of database connections at 14:02." and not a long sentence that lists the checks you made; the detail goes in the findings. Include result_summary for the shared RCA record whenever possible: causal_paths (2 to 4 steps, each citing finding_ids and a figure), ruled_out, coverage and unknowns, and for a regression or CI failure change_refs (the regression_source, the fix and the verified_by runs after it). The response carries the backend warnings[] verbatim and, only when there are warnings, a one-line warnings_summary; read it and name anything you could not fix in your report. result_summary must have conclusion.sentence, customer_impact.status and confidence_percent, and should have assessment.diagnosis_state and takeaways. Leave out tone, eyebrow and signals_checked: Tellagen works them out. The result can only propose a cause. A person accepts or rejects the root cause in Tellagen, and an API key cannot do it.',
       inputSchema: {
         run_id: optionalRunIdSchema,
         status: z

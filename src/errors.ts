@@ -6,6 +6,9 @@ export class TellagenAPIError extends Error {
    */
   toolsetsOn?: readonly string[];
 
+  /** The kind of the key, when Tellagen has said it: only an agent key can propose. */
+  keyKind?: string;
+
   constructor(
     public readonly status: number,
     public readonly code: string,
@@ -126,6 +129,13 @@ const SOMEONE_ELSE_DECIDES =
  * the change, or say that there is nothing to propose.
  */
 function personOnlyHint(err: TellagenAPIError): string | undefined {
+  const cannotPropose = err.keyKind !== undefined && err.keyKind !== "agent";
+  const proposable =
+    err.code === "incident_change_requires_person" ||
+    (err.code === "requires_person" && detailsOf(err).decision !== "declare" && proposeWith(err) !== undefined && proposeWith(err)!.kind !== "declaration");
+  if (cannotPropose && proposable) {
+    return "A person decides this in Tellagen, and your key cannot propose it. Tell the person what you would change. Do not retry it, and do not look for another way to make the change.";
+  }
   if (err.code === "incident_change_requires_person") {
     // The shape of an older Tellagen: it names no kind. The status and the severity can be proposed.
     return `A person decides this in Tellagen. Use tellagen_propose_status for the status or tellagen_propose_severity for the severity to propose it. Do not retry it, and do not look for another way to make the change. The customer impact has no proposal: tell the person what you found.${enableResponseSentence(err)}`;
@@ -204,10 +214,42 @@ export function writeGuardHint(err: TellagenAPIError): string | undefined {
   return Object.prototype.hasOwnProperty.call(WRITE_GUARD_HINTS, err.code) ? WRITE_GUARD_HINTS[err.code] : undefined;
 }
 
+/** How a search filter is written, for a model that wrote one Tellagen refused. */
+export const SEARCH_FILTER_SYNTAX =
+  "A filter is field:operator:value, for example severity:=:sev1 or status:in:open|resolved. Fields: severity, status, service, created_by, region and cf_<name>. Operators: =, in, >, <, >=, <=. Join filters with a comma.";
+
+/** What to do about a record that is not there, or a search that Tellagen cannot read. */
+function lookupHint(err: TellagenAPIError): string | undefined {
+  if (err.status === 404 && err.code === "not_found") {
+    return "Tellagen has no record with that ID in this workspace. Check the ID: tellagen_list_incidents and tellagen_search give incident IDs.";
+  }
+  if (err.status !== 400) return undefined;
+  if (/^invalid filter/i.test(err.message)) return SEARCH_FILTER_SYNTAX;
+  if (/'q' or 'filters'/i.test(err.message)) return `Give q (2 characters or more) or filters. ${SEARCH_FILTER_SYNTAX}`;
+  if (/^invalid search type/i.test(err.message)) {
+    return "types takes: incident, timeline, message, investigation, finding, action, customer, comment, postmortem, runbook, service.";
+  }
+  return undefined;
+}
+
+/** The error of a call that got no answer at all: the address is wrong or cannot be reached. */
+function networkError(err: Error): string | undefined {
+  const { tellagenHost, cause } = err as Error & { tellagenHost?: unknown; cause?: { code?: unknown } };
+  if (typeof tellagenHost !== "string") return undefined;
+  const reason = typeof cause?.code === "string" ? ` (${cause.code})` : "";
+  return JSON.stringify({
+    error: true,
+    code: "network_error",
+    message: `${plainLine(err.message, 200)}: no answer from ${tellagenHost}${reason}.`,
+    hint: "Check that TELLAGEN_API_URL is the API address of your workspace, for example https://yourcompany.api.tellagen.com, and that this computer can reach it. A write may or may not have arrived: read before you send it again.",
+  });
+}
+
 /** Format an API error into a user-friendly MCP tool error response. */
 export function formatError(err: unknown): string {
   if (err instanceof TellagenAPIError) {
-    const hint = fieldErrorHint(err) ?? personOnlyHint(err) ?? agentPlatformHint(err) ?? writeGuardHint(err);
+    const hint =
+      fieldErrorHint(err) ?? personOnlyHint(err) ?? agentPlatformHint(err) ?? writeGuardHint(err) ?? lookupHint(err);
     return JSON.stringify({
       ...(err.payload ?? {}),
       error: true,
@@ -229,6 +271,8 @@ export function formatError(err: unknown): string {
     return JSON.stringify({ error: true, code: err.code, message: err.message });
   }
   if (err instanceof Error) {
+    const network = networkError(err);
+    if (network) return network;
     return JSON.stringify({
       error: true,
       message: err.message,

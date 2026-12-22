@@ -3,14 +3,21 @@ import { z } from "zod";
 import { TellagenClient } from "../client.js";
 import { formatError } from "../errors.js";
 import { markLeadsInText } from "../cause-lead.js";
+import { resolveIncidentId } from "../incident-ref.js";
+import { KeyAccess, keyBlock } from "../key-access.js";
+import { withAllowedValues } from "../workspace-values.js";
+import { INCIDENT_ARGUMENTS, toolInput } from "./input-schema.js";
+import { advertisedSchema, type Schema } from "./advertised.js";
 import { decorateToolResult, type ToolResultLike } from "../run-events.js";
 import {
   DEFAULT_TOOLSETS,
+  ENABLE_TOOLSET_TITLE,
   ENABLE_TOOLSET_TOOL,
   TOOL_CATALOG,
   TOOLSETS,
   TOOLSET_SUMMARY,
   type Toolset,
+  type ToolCatalogEntry,
   type ToolsetSelection,
   toolAnnotations,
 } from "./catalog.js";
@@ -32,6 +39,8 @@ import { registerFigureTools } from "./figures.js";
 import { registerFixOptionTools } from "./fix-options.js";
 import { registerSourceLinkTools } from "./source-links.js";
 import { registerAttachmentTools } from "./attachments.js";
+import { registerHistoryTools } from "./history.js";
+import { GUIDE_TOOL, registerGuideTool, type FullSchemaSource } from "./guide.js";
 import { registerResumeTools } from "./resume.js";
 import { registerNextInvestigationTools } from "./next.js";
 import { registerSignInTool } from "./signin.js";
@@ -39,7 +48,9 @@ import type { SignInManager } from "../signin.js";
 
 type ToolHandler = (args: Record<string, unknown>, extra?: unknown) => Promise<ToolResultLike>;
 type ToolConfig = Record<string, unknown>;
-type ToolHandle = { enable?: () => void; disable?: () => void } | undefined | void;
+/** What registerTool gives back. `enabled` decides whether the tool is listed and may be called. */
+type ToolHandle = { enabled?: boolean; inputSchema?: unknown } | undefined | void;
+type RequestHandler = (request: { params: { name?: string } }, extra: unknown) => Promise<unknown>;
 
 export interface RegisterToolsOptions {
   /**
@@ -49,6 +60,14 @@ export interface RegisterToolsOptions {
   toolsets?: ToolsetSelection;
   /** The browser sign-in of this process. Left out, no sign-in tool is listed. */
   signIn?: SignInManager;
+  /**
+   * Leave out the tools the key cannot use. The server entry point turns it
+   * on; without it every tool of the chosen toolsets is listed and Tellagen
+   * is not asked about the key.
+   */
+  keyAccess?: boolean;
+  /** Show every schema in full in the tool list, as tellagen_get_guide returns it. */
+  fullSchemas?: boolean;
 }
 
 /** Runs a tool only when Tellagen can be reached with a key, and adds waiting lines to its answer. */
@@ -58,16 +77,65 @@ function guarded(client: TellagenClient, handler: ToolHandler): ToolHandler {
     if (problem) {
       return { content: [{ type: "text", text: formatError(problem) }], isError: true };
     }
+    try {
+      // An incident given as text (INC-...) becomes its ID before the tool runs.
+      for (const name of INCIDENT_ARGUMENTS) {
+        const value = args?.[name];
+        if (typeof value === "string") args = { ...args, [name]: await resolveIncidentId(client, value) };
+      }
+    } catch (err) {
+      return { content: [{ type: "text", text: formatError(err) }], isError: true };
+    }
     const named = [args?.investigation_run_id, args?.run_id].find(
       (value): value is string => typeof value === "string" && value.trim().length > 0,
     );
     const result = await handler(args, extra);
     // Every tool answer passes here: a lead from a past incident is cleaned and marked as untrusted data.
     for (const item of result?.content ?? []) {
-      if (item.type === "text" && typeof item.text === "string") item.text = markLeadsInText(item.text);
+      if (item.type !== "text" || typeof item.text !== "string") continue;
+      item.text = markLeadsInText(item.text);
+      // A refused severity or status is answered with the values the workspace takes.
+      if (result.isError) item.text = await withAllowedValues(client, args ?? {}, item.text);
     }
     return decorateToolResult(client, result, named?.trim());
   };
+}
+
+/**
+ * Replaces the handler of one MCP request with one that runs around it. The
+ * SDK has no hook for this; with another SDK the request is left as it is.
+ */
+function aroundRequest(server: McpServer, method: string, wrap: (next: RequestHandler) => RequestHandler): void {
+  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, RequestHandler> })?._requestHandlers;
+  const next = handlers?.get(method);
+  if (next) handlers!.set(method, wrap(next));
+}
+
+/**
+ * Makes a registered tool refuse arguments it does not have. The SDK reads the
+ * schema of the handle at each list and call.
+ */
+function makeStrict(name: string, handle: ToolHandle, declared: unknown, client: TellagenClient): void {
+  if (handle) handle.inputSchema = toolInput(name, declared, () => client.session.keyKind);
+}
+
+/** The answer to a call of a tool that is not listed: why, and what to do. */
+function notListed(entry: ToolCatalogEntry, blocked: string | undefined) {
+  const body = blocked
+    ? {
+        error: true,
+        code: "key_cannot_use_tool",
+        message: `${entry.name} is not available: ${blocked}.`,
+        hint: "Do not look for another way to do this. Tell the person. An admin can make a key with that access in Tellagen, under Settings > API Keys.",
+      }
+    : {
+        error: true,
+        code: "toolset_off",
+        toolset: entry.toolset,
+        message: `${entry.name} is in the ${entry.toolset} toolset, which is off.`,
+        hint: `Call ${ENABLE_TOOLSET_TOOL} with {"toolset":"${entry.toolset}"}, then call ${entry.name} again.`,
+      };
+  return { content: [{ type: "text", text: JSON.stringify(body) }], isError: true };
 }
 
 /**
@@ -80,7 +148,7 @@ export function registerAllTools(
   server: McpServer,
   client: TellagenClient,
   options: RegisterToolsOptions = {},
-): void {
+): KeyAccess | undefined {
   const collected = new Map<string, { config: ToolConfig; handler: ToolHandler }>();
   const collector = {
     registerTool(name: string, config: ToolConfig, handler: ToolHandler) {
@@ -109,10 +177,13 @@ export function registerAllTools(
   registerAttachmentTools(collector, client);
   registerResumeTools(collector, client);
   registerNextInvestigationTools(collector, client);
+  registerHistoryTools(collector, client);
+  const guide: FullSchemaSource = {};
+  registerGuideTool(collector, guide);
 
   const selection = options.toolsets ?? "all";
   const on = new Set<Toolset>(selection === "all" ? TOOLSETS : selection);
-  const handles = new Map<Toolset, ToolHandle[]>();
+  const registered = new Map<string, { entry: ToolCatalogEntry; handle: ToolHandle }>();
   const register = server.registerTool.bind(server) as unknown as (
     name: string,
     config: ToolConfig,
@@ -125,43 +196,61 @@ export function registerAllTools(
     collected.delete(entry.name);
     const handle = register(
       entry.name,
-      { ...tool.config, annotations: toolAnnotations(entry) },
-      guarded(client, tool.handler),
+      { ...tool.config, title: entry.title, annotations: toolAnnotations(entry) },
+      // The guide is in the package, so it needs no sign-in and no call to Tellagen.
+      entry.name === GUIDE_TOOL ? tool.handler : guarded(client, tool.handler),
     );
-    if (!on.has(entry.toolset)) handle?.disable?.();
-    handles.set(entry.toolset, [...(handles.get(entry.toolset) ?? []), handle]);
+    makeStrict(entry.name, handle, tool.config.inputSchema, client);
+    if (handle && !on.has(entry.toolset)) handle.enabled = false;
+    registered.set(entry.name, { entry, handle });
   }
   if (collected.size > 0) {
     throw new Error(`tools missing from the tool catalog: ${[...collected.keys()].join(", ")}`);
   }
 
+  /**
+   * Lists the tools of the toolsets that are on and that the key can use, and
+   * tells the client once when that changed the list.
+   */
+  const refresh = () => {
+    let changed = false;
+    for (const { entry, handle } of registered.values()) {
+      if (!handle) continue;
+      // Not handle.enable(): that sends one notice for each tool.
+      const listed = on.has(entry.toolset) && !keyBlock(entry, access?.current());
+      if (handle.enabled !== listed) {
+        handle.enabled = listed;
+        changed = true;
+      }
+    }
+    if (changed) server.sendToolListChanged();
+  };
+  const access = options.keyAccess ? new KeyAccess(client, () => refresh()) : undefined;
+
   const enabled = () => TOOLSETS.filter((toolset) => on.has(toolset));
   const enable = (toolset: string) => {
     const wanted = toolset === "all" ? [...TOOLSETS] : TOOLSETS.filter((name) => name === toolset);
-    const added: Toolset[] = [];
-    for (const name of wanted) {
-      if (on.has(name)) continue;
-      on.add(name);
-      added.push(name);
-      // Each handle tells the client that the tool list changed.
-      for (const handle of handles.get(name) ?? []) handle?.enable?.();
-    }
+    const added = wanted.filter((name) => !on.has(name));
+    for (const name of added) on.add(name);
+    if (added.length > 0) refresh();
     return { enabled: enabled(), added };
   };
   client.session.toolsets = { enable, enabled };
 
-  register(
+  const enableInput = { toolset: z.enum([...TOOLSETS, "all"]).describe("The toolset to turn on, or all") };
+  const enableHandle = register(
     ENABLE_TOOLSET_TOOL,
     {
+      title: ENABLE_TOOLSET_TITLE,
       description: `Turn on another set of Tellagen tools for this session. The client is told that the tool list changed. Sets: ${TOOLSETS.map((name) => `${name} (${TOOLSET_SUMMARY[name].replace(/\.$/, "")})`).join("; ")}; all turns every set on. It changes nothing in Tellagen.`,
-      inputSchema: {
-        toolset: z.enum([...TOOLSETS, "all"]).describe("The toolset to turn on, or all"),
-      },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: enableInput,
+      annotations: { title: ENABLE_TOOLSET_TITLE, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
       const result = enable(String(args.toolset));
-      const tools = TOOL_CATALOG.filter((entry) => result.added.includes(entry.toolset)).map((entry) => entry.name);
+      const added = TOOL_CATALOG.filter((entry) => result.added.includes(entry.toolset));
+      const tools = added.filter((entry) => !keyBlock(entry, access?.current())).map((entry) => entry.name);
+      const unusable = added.filter((entry) => keyBlock(entry, access?.current())).map((entry) => entry.name);
       return {
         content: [
           {
@@ -170,6 +259,7 @@ export function registerAllTools(
               enabled_toolsets: result.enabled,
               added_toolsets: result.added,
               added_tools: tools,
+              ...(unusable.length > 0 ? { not_usable_with_this_key: unusable } : {}),
               message:
                 result.added.length > 0
                   ? "The tools are listed now. If your client does not show them yet, ask the person to reconnect this MCP server."
@@ -181,7 +271,40 @@ export function registerAllTools(
     },
   );
 
-  if (options.signIn) registerSignInTool(server, client, options.signIn);
+  makeStrict(ENABLE_TOOLSET_TOOL, enableHandle, enableInput, client);
+
+  if (options.signIn) registerSignInTool(strictRegistrar(server, client), client, options.signIn);
+
+  // A tool list waits a moment for what the key may do, so the first list is the
+  // right one, and shows the large write tools in the shape that fits every client.
+  aroundRequest(server, "tools/list", (next) => {
+    guide.fullSchema = async (name) => {
+      const full = (await next({ method: "tools/list", params: {} } as never, {} as never)) as { tools: Array<{ name: string; inputSchema: Schema }> };
+      return full.tools.find((tool) => tool.name === name)?.inputSchema;
+    };
+    return async (request, extra) => {
+      await access?.settled();
+      const result = (await next(request, extra)) as { tools: Array<{ name: string; inputSchema: Schema }> };
+      if (options.fullSchemas) return result;
+      return { ...result, tools: result.tools.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.name, tool.inputSchema) })) };
+    };
+  });
+  aroundRequest(server, "tools/call", (next) => async (request, extra) => {
+    const tool = registered.get(request.params.name ?? "");
+    if (tool?.handle && tool.handle.enabled === false) {
+      return notListed(tool.entry, keyBlock(tool.entry, access?.current()));
+    }
+    return next(request, extra);
+  });
+  return access;
 }
 
-export { DEFAULT_TOOLSETS };
+/** The server, with a registerTool that refuses unknown arguments like every other tool. */
+function strictRegistrar(server: McpServer, client: TellagenClient): McpServer {
+  return {
+    registerTool(name: string, config: ToolConfig, handler: ToolHandler) {
+      const register = server.registerTool.bind(server) as unknown as (n: string, c: ToolConfig, h: ToolHandler) => ToolHandle;
+      makeStrict(name, register(name, config, handler), config.inputSchema, client);
+    },
+  } as unknown as McpServer;
+}
