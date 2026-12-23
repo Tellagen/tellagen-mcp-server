@@ -59,7 +59,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: listener
-          image: registry.example.com/tellagen-listener:0.13.0
+          image: registry.example.com/tellagen-listener:0.14.0
           env:
             # One name across restarts of the pod.
             - name: TELLAGEN_COMPUTER_NAME

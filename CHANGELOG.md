@@ -2,7 +2,7 @@
 
 All notable changes to `@tellagen/mcp-server` are in this file. The newest version is first. Each heading is `## <version> - <date>`; the release workflow copies the section of the tagged version into the GitHub release.
 
-## Unreleased
+## 0.14.0 - 2026-12-23
 
 ### Added
 
