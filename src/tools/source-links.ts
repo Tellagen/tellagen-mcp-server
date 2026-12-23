@@ -407,9 +407,13 @@ export async function buildSourceLinks(
 
   // explore, logs, trace
   const query = input.query!.trim();
+  // The type goes into the link with the data source, when the kind or the source of the evidence names it.
+  const datasourceType =
+    kind === "trace" ? "tempo" : family === "prometheus" || family === "loki" ? family : kind === "logs" ? "loki" : undefined;
   const url = buildGrafanaExploreLink({
     baseUrl: base,
     datasource: input.datasource,
+    datasourceType,
     query,
     from,
     to,

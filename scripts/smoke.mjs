@@ -4,18 +4,19 @@
 // Run `npm run build` first.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createSandbox } from "./isolated-env.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const env = { ...process.env };
-delete env.TELLAGEN_API_KEY;
-delete env.TELLAGEN_API_URL;
-delete env.TELLAGEN_TOOLSETS;
+// The smoke test never reads the sign-in of the person who runs it.
+const sandbox = createSandbox();
+process.on("exit", () => sandbox.remove());
+sandbox.proveIsolation();
+const env = sandbox.env;
 
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -70,12 +71,9 @@ async function checkSignIn() {
   });
   await new Promise((resolve) => fake.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${fake.address().port}`;
-  const home = mkdtempSync(join(tmpdir(), "tellagen-smoke-"));
-  // The key file in the temporary home, never the real keychain of whoever runs this.
-  const cliEnv = { ...env, TELLAGEN_HOME: home, TELLAGEN_STATE_DIR: join(home, "state"), TELLAGEN_CREDENTIAL_STORE: "file" };
   const cli = (args) =>
     new Promise((resolve) => {
-      const child = spawn(process.execPath, [join(root, "dist", "index.js"), ...args], { env: cliEnv, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [join(root, "dist", "index.js"), ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
       let out = "";
       child.stdout.on("data", (c) => (out += c));
       child.stderr.on("data", (c) => (out += c));
@@ -85,6 +83,9 @@ async function checkSignIn() {
     const login = await cli(["login", "--url", origin, "--no-browser"]);
     if (login.code !== 0 || !login.out.includes("ABCD-1234") || !login.out.includes("Signed in")) fail(`login did not finish: ${login.out.slice(0, 300)}`);
     if (login.out.includes("tgn_SmokeTestKey")) fail("login printed the key");
+    // The key file is in the sandbox, so the store in use is not the keychain of this computer.
+    const keys = join(env.TELLAGEN_HOME, "credentials");
+    if (!existsSync(keys) || readdirSync(keys).length === 0) fail("the key file is not in the sandbox");
     const line = await cli(["status", "--line"]);
     if (line.code !== 0 || line.out.trim().split("\n").length > 1) fail("status --line is not quiet or one line");
     const out = await cli(["logout", "--all"]);
@@ -93,8 +94,10 @@ async function checkSignIn() {
     if (!after.out.includes('"signed_in": false')) fail("still signed in after logout");
   } finally {
     fake.close();
-    rmSync(home, { recursive: true, force: true });
   }
   process.stdout.write("ok: login, status --line and logout against a fake Tellagen\n");
 }
 await checkSignIn();
+const reached = sandbox.keychainCalls();
+if (reached.length > 0) fail(`a system keychain command was run: ${reached.join(", ")}`);
+process.stdout.write("ok: isolated home, no system keychain command was run\n");

@@ -207,7 +207,7 @@ export function buildClientCommand(
     ];
     if (config.mcp_config_file) args.push("--mcp-config", config.mcp_config_file);
     if (config.model) args.push("--model", config.model);
-    // A feed start lists the response set in its Tellagen server, which holds the propose tools. A run keeps the default sets.
+    // A feed start lists the response set in its Tellagen server, which holds the propose tools. The allowed list holds a run to its tools.
     result = { command: "claude", args, stdin, cwd, ...(options.feed === true ? { env: { TELLAGEN_TOOLSETS: FEED_TOOLSETS } } : {}) };
   } else {
     throw new ListenerRefusal(clientRefusal(config.client));

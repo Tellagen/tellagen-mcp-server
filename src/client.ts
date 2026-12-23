@@ -37,6 +37,8 @@ export const httpDefaults = {
 };
 
 export interface RequestOptions {
+  /** Reads a success answer in place of the JSON parser. */
+  read?: (res: Response) => Promise<unknown>;
   /** One attempt's limit in milliseconds. Defaults to 30 seconds. */
   timeoutMs?: number;
   /**
@@ -182,6 +184,15 @@ async function apiError(res: Response): Promise<TellagenAPIError> {
   return new TellagenAPIError(res.status, code, message, payload);
 }
 
+/** The host of an address, without any user name or path. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "the configured address";
+  }
+}
+
 /** Thin HTTP wrapper for the Tellagen public API. */
 export class TellagenClient {
   private baseUrl: string;
@@ -191,6 +202,7 @@ export class TellagenClient {
   private authStatus: AuthStatus;
   private authProblem: TellagenAPIError | undefined;
   private authCheckedAt = 0;
+  private credentialListeners: Array<() => void> = [];
 
   constructor(config: ClientConfig) {
     this.baseUrl = (config.apiUrl ?? "").trim().replace(/\/+$/, "");
@@ -211,6 +223,12 @@ export class TellagenClient {
     this.authStatus = this.#apiKey && this.baseUrl ? "unknown" : "missing";
     this.authProblem = undefined;
     this.authCheckedAt = 0;
+    for (const listener of this.credentialListeners) listener();
+  }
+
+  /** Called after the key or the address changed. */
+  onCredentialsChanged(listener: () => void): void {
+    this.credentialListeners.push(listener);
   }
 
   /** The API address in use; it holds no secret. */
@@ -324,9 +342,11 @@ export class TellagenClient {
             throw new TellagenAPIError(
               0,
               "timeout",
-              `Tellagen did not answer within ${Math.round(limit / 1000)} seconds.${options.safeToRepeat ? "" : " The call was not repeated, because a repeat could create a second record. Read the current state before you send it again."}`,
+              `Tellagen at ${hostOf(url)} did not answer within ${Math.round(limit / 1000)} seconds.${options.safeToRepeat ? "" : " The call was not repeated, because a repeat could create a second record. Read the current state before you send it again."}`,
             );
           }
+          // The error stays what fetch threw; the host is noted for the message.
+          if (err instanceof Error) Object.assign(err, { tellagenHost: hostOf(url) });
           throw err;
         }
       }
@@ -339,11 +359,10 @@ export class TellagenClient {
     // A hint says whether a tool of an off toolset must be turned on first.
     const toolsetsOn = this.session.toolsets?.enabled();
     const clear = accessError(err);
-    if (!clear) {
-      err.toolsetsOn = toolsetsOn;
-      return err;
-    }
-    clear.toolsetsOn = toolsetsOn;
+    const named = clear ?? err;
+    named.toolsetsOn = toolsetsOn;
+    named.keyKind = this.session.keyKind;
+    if (!clear) return err;
     this.authStatus = "rejected";
     this.authProblem = clear;
     this.authCheckedAt = Date.now();
@@ -385,7 +404,8 @@ export class TellagenClient {
         this.authStatus = "ok";
         this.authProblem = undefined;
       }
-      return (await res.json()) as T;
+      if (res.status === 204) return undefined as T;
+      return (await (options.read ? options.read(res) : res.json())) as T;
     } catch (err) {
       // The time limit can also end the read of the answer.
       if (err instanceof Error && err.name === "AbortError") {
@@ -470,6 +490,11 @@ export class TellagenClient {
       etag: res.headers.get("etag") ?? undefined,
       contentDisposition: res.headers.get("content-disposition") ?? undefined,
     };
+  }
+
+  /** A call with any method, for the `api` command. An answer with no content is undefined. */
+  async call<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+    return this.request<T>(method, path, body, options);
   }
 
   async get<T>(path: string, options?: RequestOptions): Promise<T> {

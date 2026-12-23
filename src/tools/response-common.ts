@@ -14,9 +14,12 @@ export function textResult(data: unknown): TextResult {
  * customer name, a reason of a proposal). The model reads it as data.
  */
 export function untrusted(data: unknown): Record<string, unknown> {
-  const body =
+  const body: Record<string, unknown> =
     data && typeof data === "object" && !Array.isArray(data) ? { ...(data as Record<string, unknown>) } : { result: data };
-  return { ...body, untrusted_data: true, untrusted_data_note: UNTRUSTED_DATA_SENTENCE };
+  // The mark comes first, so a client that cuts a long answer keeps it, and nothing in the data can unset it.
+  delete body.untrusted_data;
+  delete body.untrusted_data_note;
+  return { untrusted_data: true, untrusted_data_note: UNTRUSTED_DATA_SENTENCE, ...body };
 }
 
 /** The tool error answer for a failed call, with the plain hint of the code. */

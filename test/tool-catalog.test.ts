@@ -235,6 +235,8 @@ describe("package metadata", () => {
     expect(lock.packages[""].version).toBe(pkg.version);
     expect(serverJson.version).toBe(pkg.version);
     expect(serverJson.packages[0].identifier).toBe(pkg.name);
+    // The registry refuses an npm package with no version.
+    expect(serverJson.packages[0].version).toBe(pkg.version);
   });
 
   it("keeps the registry description within its 100 character limit", () => {

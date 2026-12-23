@@ -308,9 +308,9 @@ describe("a replayed run against a fake Tellagen REST server", () => {
     expect([deployId, errorId]).toEqual([10, 11]);
     expect(links).toHaveLength(1);
     expect(links[0].kind).toBe("explore");
-    const pane = JSON.parse(decodeURIComponent(links[0].url.split("left=")[1]));
+    const pane = JSON.parse(decodeURIComponent(links[0].url.split("panes=")[1])).a;
     expect(pane.range).toEqual({ from: "1781772000000", to: "1781778000000" });
-    expect(links[0].url.startsWith("https://grafana.example.com/explore?left=")).toBe(true);
+    expect(links[0].url.startsWith("https://grafana.example.com/explore?schemaVersion=1&panes=")).toBe(true);
 
     expect(backend.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /api/v1/investigations/run-1/pickup",
@@ -454,8 +454,8 @@ describe("a replayed run against a fake Tellagen REST server", () => {
     expect(built.isError).toBe(false);
     const links = built.json().links as Array<{ kind: string; label: string; url: string }>;
     expect(links).toHaveLength(1);
-    expect(links[0].url.startsWith("https://grafana.pickup.example.com/explore?left=")).toBe(true);
-    const pane = JSON.parse(decodeURIComponent(links[0].url.split("left=")[1]));
+    expect(links[0].url.startsWith("https://grafana.pickup.example.com/explore?schemaVersion=1&panes=")).toBe(true);
+    const pane = JSON.parse(decodeURIComponent(links[0].url.split("panes=")[1])).a;
     expect(pane.datasource).toBe("loki-uid-1");
     expect(pane.queries[0].expr).toBe('{app="checkout"} |= "error"');
 

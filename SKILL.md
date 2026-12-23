@@ -54,7 +54,7 @@ A client hook (`npx @tellagen/mcp-server trace-hook`) can record each Grafana or
 
 Tellagen is an incident investigation platform. Your role is to act as an on-call AI investigator: read incidents, gather evidence from observability and source control systems, post structured findings, and promote key findings to the incident timeline so human responders see them in the war room.
 
-## Tools available (66 total)
+## Tools available (70 total)
 
 The tools are in six toolsets. `diagnosis` and `incidents` are listed at the start. Call `tellagen_enable_toolset` with `timeline`, `postmortem`, `response`, `settings` or `all` to list the others: the timeline readers and editors and `tellagen_promote_finding` are in `timeline`, the postmortem tools in `postmortem`, the tools that work on an incident outside a run and the propose tools in `response`, and the datasource probe, the tool check tools, `tellagen_list_trace_steps`, `tellagen_list_runbooks`, `tellagen_list_investigation_runbook_waivers` and `tellagen_update_investigation_scope` in `settings`.
 
@@ -63,9 +63,13 @@ The run ID is optional on every run tool. After `tellagen_pick_up_investigation`
 ### Incidents
 | Tool | Method | What it does |
 |------|--------|-------------|
+| `tellagen_get_incident_brief` | GET | Read the state, the revision, the people, the impact, a digest of the timeline, the open work, what waits for a person and what this key may do next. `detail` is `short` or `full` |
 | `tellagen_get_incident` | GET | Read incident details — severity, status, services, timestamps, manager |
-| `tellagen_list_incidents` | GET | List incidents, optionally filter by `active` / `resolved` / `all` |
-| `tellagen_get_incident_timeline` | GET | Read the incident timeline — status changes, decisions, promoted findings |
+| `tellagen_list_similar_incidents` | GET | Find earlier incidents like this one: why each matches, the accepted root cause, the fixes, the runbooks used and the open actions |
+| `tellagen_list_action_items` | GET | List the action items of an incident, by default the unfinished ones |
+| `tellagen_get_postmortem` | GET | Read the newest submitted postmortem as Markdown. A long one comes in parts: pass `offset` |
+| `tellagen_list_incidents` | GET | List incidents as short rows. Filter with `status` (`active`, `resolved`, `all`), `severity`, `service`, `created_from` and `created_to`. `limit` and `cursor` page; the answer says how many match and gives `next_cursor` |
+| `tellagen_get_incident_timeline` | GET | Read the incident timeline: status changes, decisions, promoted findings. The newest events come first, 30 in one answer. `limit`, `cursor` and `order` page, and the answer says how many events are not shown |
 | `tellagen_create_incident` | POST | Declare a new incident; `title` is the display title, `short_title` is only the ID/Slack slug, and `impact_summary` is the separate impact narrative (`gist` remains a legacy alias for `short_title`). The same input within 24 hours returns the first incident and creates nothing |
 | `tellagen_update_incident` | PATCH | Update the display title, work type, owning team, timestamps, impact summary, links, service or regions. It never changes the status, the severity or the customer impact, and never closes or reopens an incident: a person decides those. The server sends the version of the incident; after a `precondition_failed` answer, read the incident again before you send the change |
 | `tellagen_ask` | POST | Ask one question in plain words about incidents or a connected tool, such as "How many SEV1 incidents this month?". Returns `sentence`, `facts`, `read` and `how_counted`: Tellagen counts, you quote. A group with `no_data: true` has no number, so say there is no data and never write 0. `kind: "ask_back"` is a question with `choices`: ask the person, then ask again with the whole question. It is not an investigation tool: it counts and lists, it never says why. Each question uses AI credits and a person may ask 20 an hour, so ask once. Needs a personal key |
@@ -78,6 +82,7 @@ The run ID is optional on every run tool. After `tellagen_pick_up_investigation`
 | `tellagen_enable_toolset` | - | List another toolset (`timeline`, `postmortem`, `settings`, `all`) in this session |
 | `tellagen_start_investigation` | POST | Open a local investigation run only when the UI did not provide a run ID; `corrects_run_id` starts a follow-up of an earlier run, `question_finding_id` answers an open diagnosis question |
 | `tellagen_get_incident_context` | GET | Read the full context bundle for a run: incident, timeline, scope, connectors, runbooks, prior findings, output schema |
+| `tellagen_get_guide` | GET | Read a part of this guide, or the full input schema of a tool that is listed short (`schema/<tool name>`), when your client cannot read MCP resources |
 | `tellagen_pick_up_investigation` | POST | Attach this local agent to a UI-created run and move it from `awaiting_agent` to `running`; the bundle may carry `attachments`, `context_links` and `parent` (see Reading a run) |
 | `tellagen_get_context_attachment` | GET | Read one screenshot of the run (`pickup.attachments.items[].url`): an image block up to 700 KB, plus the temp file path, size, type and pixel size |
 | `tellagen_post_runbook_check_attempt` | POST | Execute and report one exact check from a negotiated structured v2 runbook plan |
@@ -117,7 +122,6 @@ Off until you turn it on with `tellagen_enable_toolset` and `response`. It needs
 
 | Tool | Method | What it does |
 |------|--------|-------------|
-| `tellagen_get_incident_brief` | GET | Read the state, the revision, the people, the impact, a digest of the timeline, the open work, what waits for a person and what this key may do next. `detail` is `short` or `full` |
 | `tellagen_add_timeline_entry` | POST | Add a plain timeline entry: `title`, `body`, `occurred_at` and `is_key`. A repeat after a failure returns the first entry |
 | `tellagen_add_action_item` | POST | Add an action item with a title, a description, a priority and a due time. It has no owner: a person decides who owns it |
 | `tellagen_add_affected_customer` | POST | Record 1 to 20 affected customers, each with an `external_id` or an `email` |
@@ -463,7 +467,7 @@ Each evidence ref links to a specific data source you queried:
     {
       "kind": "logs",
       "label": "Logs in Grafana Explore",
-      "url": "https://grafana.example.com/explore?left=..."
+      "url": "https://grafana.example.com/explore?schemaVersion=1&panes=..."
     }
   ],
   "datasource": "loki-prod",
@@ -566,23 +570,21 @@ The MCP checks `result_summary` before it sends anything and refuses a completio
 
 | Key | What it holds |
 |-----|---------------|
-| `conclusion` | `tone` (`success`, `warning`, `danger` or `neutral`), `eyebrow` (a short label), `sentence` (what responders read), `show_new_investigation_cta` (true or false) |
-| `likely_cause_label` | One line, or an empty string when inconclusive |
-| `customer_impact` | `status` (`none`, `degraded`, `outage` or `unknown`), `verified` (true or false), `label` |
+| `conclusion` | `sentence` (what responders read) |
+| `customer_impact` | `status` (`none`, `degraded`, `outage` or `unknown`). `verified` (true only with proof) and `label` are optional |
 | `confidence_percent` | Whole number 0 to 100 |
-| `signals_checked` | `checked` and `total`, whole numbers |
-| `takeaways` | A list, empty if none. Each has `id`, `title` and `severity` (`high`, `medium` or `low`) |
+
+Send `likely_cause_label` (one line, empty when inconclusive) and `takeaways` (each has `title` and `severity`: `high`, `medium` or `low`) too. Left out, the MCP fills them: the label is the headline for a confirmed or likely cause and empty otherwise, and the list is empty. Tellagen works out the tone, the eyebrow and the signals checked, so leave them out.
 
 `assessment.diagnosis_state` is optional in the schema, but send it: it is `confirmed`, `likely`, `incomplete`, `inconclusive` or `unknown`. With `confirmed` or `likely` the result must carry `causal_paths`. Everything else below is optional and goes beside these keys. A complete minimal `result_summary`:
 
 ```json
 {
-  "conclusion": {"tone": "danger", "eyebrow": "Likely cause", "sentence": "Deploy 4412 exhausted the checkout connection pool, and 5xx rose from 0.2% to 8.1%.", "show_new_investigation_cta": false},
+  "conclusion": {"sentence": "Deploy 4412 exhausted the checkout connection pool, and 5xx rose from 0.2% to 8.1%."},
   "likely_cause_label": "Connection pool exhausted after deploy 4412",
   "customer_impact": {"status": "degraded", "verified": true, "label": "About 8% of checkouts failed for 40 minutes"},
   "confidence_percent": 85,
-  "signals_checked": {"checked": 6, "total": 7},
-  "takeaways": [{"id": "t1", "title": "Roll back deploy 4412", "severity": "high"}],
+  "takeaways": [{"title": "Roll back deploy 4412", "severity": "high"}],
   "assessment": {"diagnosis_state": "likely"},
   "causal_paths": [{"id": "primary", "kind": "primary", "steps": [
     {"id": "deploy", "claim": "Deploy 4412 shipped at 09:02", "verification": "confirmed", "finding_ids": [11]},

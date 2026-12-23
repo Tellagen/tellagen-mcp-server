@@ -3,9 +3,8 @@
  *
  * The pure functions here are ports of the link resolver in the Tellagen web
  * app. The shared vectors (test/fixtures/sourceLinkVectors.json) pin the same
- * input to the same output string on both sides. Keep Grafana's `left`
- * Explore parameter: Grafana main still migrates it and `panes` breaks older
- * versions.
+ * input to the same output string on both sides. An Explore link uses Grafana's
+ * `panes` format, as the web app does.
  *
  * Nothing here touches the network or reads credentials.
  */
@@ -274,6 +273,8 @@ export type GrafanaExploreInput = {
   baseUrl: string;
   /** The Grafana data source's name or uid. */
   datasource?: string;
+  /** Its Grafana type ("prometheus", "loki", "tempo"), when known. */
+  datasourceType?: string;
   query: string;
   from?: string;
   to?: string;
@@ -292,7 +293,7 @@ export type GrafanaExploreInput = {
 
 /**
  * Same string as the web `buildGrafanaExploreLink` for the shared vectors:
- * `<base>/explore?orgId=1&left=<json>`.
+ * `<base>/explore?schemaVersion=1&orgId=1&panes=<json>`.
  */
 export function buildGrafanaExploreLink(input: GrafanaExploreInput): string | null {
   const query = input.query.trim();
@@ -305,19 +306,22 @@ export function buildGrafanaExploreLink(input: GrafanaExploreInput): string | nu
   }
   if (!isOpenableHttpUrl(base)) return null;
 
-  const queryEntry =
-    input.queryShape === "traceql"
-      ? { refId: "A", queryType: "traceql", query }
-      : { refId: "A", expr: query };
-  const pane: Record<string, unknown> = {
-    queries: [queryEntry],
+  const datasource = input.datasource?.trim();
+  const type = input.datasourceType?.trim();
+  const pane = {
+    ...(datasource ? { datasource } : {}),
+    queries: [
+      {
+        refId: "A",
+        ...(datasource ? { datasource: { ...(type ? { type } : {}), uid: datasource } } : {}),
+        ...(input.queryShape === "traceql" ? { queryType: "traceql", query } : { expr: query }),
+      },
+    ],
     range: {
       from: exploreTime(input.from, "now-1h"),
       to: exploreTime(input.to, "now"),
     },
   };
-  const datasource = input.datasource?.trim();
-  if (datasource) pane.datasource = datasource;
 
   const path = base.pathname.replace(/\/+$/, "");
   const org = input.orgId === undefined ? "1" : input.orgId;
@@ -325,7 +329,7 @@ export function buildGrafanaExploreLink(input: GrafanaExploreInput): string | nu
     org === null || `${org}`.trim() === ""
       ? ""
       : `orgId=${encodeURIComponent(`${org}`.trim())}&`;
-  return `${base.origin}${path}/explore?${orgParam}left=${encodeURIComponent(JSON.stringify(pane))}`;
+  return `${base.origin}${path}/explore?schemaVersion=1&${orgParam}panes=${encodeURIComponent(JSON.stringify({ a: pane }))}`;
 }
 
 /** A Grafana dashboard (and optionally one panel) at a time range. */

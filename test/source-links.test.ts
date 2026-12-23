@@ -112,7 +112,7 @@ describe("tellagen_build_source_link", () => {
         orgId: null,
       }),
     );
-    expect(body.links[0].url).toContain("/explore?left=");
+    expect(body.links[0].url).toContain("/explore?schemaVersion=1&panes=");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -122,6 +122,7 @@ describe("tellagen_build_source_link", () => {
       const input = vector.input as {
         baseUrl: string;
         datasource?: string;
+        datasourceType?: string;
         query: string;
         from?: string;
         to?: string;
@@ -133,6 +134,8 @@ describe("tellagen_build_source_link", () => {
       vi.stubEnv("GRAFANA_URL", input.baseUrl);
       const result = await harness.callTool("tellagen_build_source_link", {
         kind: "explore",
+        // The tool reads the type of the data source from the source of the evidence.
+        source: input.datasourceType,
         datasource: input.datasource,
         query: input.query,
         from: input.from,
@@ -167,7 +170,9 @@ describe("tellagen_build_source_link", () => {
     });
     const link = harness.json(result).links[0];
     expect(link.kind).toBe("logs");
-    expect(link.url).toContain("https://grafana.example.com/explore?left=");
+    expect(link.url).toContain("https://grafana.example.com/explore?schemaVersion=1&panes=");
+    // A logs link names a Loki data source.
+    expect(decodeURIComponent(link.url)).toContain('"datasource":{"type":"loki","uid":"loki-uid-2"}');
     expect(decodeURIComponent(link.url)).toContain('"from":"1781772000000"');
     expect(decodeURIComponent(link.url)).toContain('"to":"1781778000000"');
     expect(fetchSpy.mock.calls.map((call) => String(call[0]))).toEqual([
@@ -184,7 +189,7 @@ describe("tellagen_build_source_link", () => {
       query: "up",
     });
     expect(harness.json(result).links[0].url).toMatch(
-      /^https:\/\/local-grafana\.example\.org\/g\/explore\?left=/,
+      /^https:\/\/local-grafana\.example\.org\/g\/explore\?schemaVersion=1&panes=/,
     );
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -277,9 +282,9 @@ describe("tellagen_build_source_link", () => {
       query: "4bf92f3577b34da6a3ce929d0e0e4736",
     });
     const url = harness.json(ok).links[0].url as string;
-    const pane = JSON.parse(decodeURIComponent(url.split("left=")[1]));
+    const pane = JSON.parse(decodeURIComponent(url.split("panes=")[1])).a;
     expect(pane.queries).toEqual([
-      { refId: "A", queryType: "traceql", query: "4bf92f3577b34da6a3ce929d0e0e4736" },
+      { refId: "A", datasource: { type: "tempo", uid: "tempo-uid" }, queryType: "traceql", query: "4bf92f3577b34da6a3ce929d0e0e4736" },
     ]);
     expect(pane.datasource).toBe("tempo-uid");
     const missing = await harness.callTool("tellagen_build_source_link", {

@@ -52,9 +52,9 @@ describe("tools a listened run may use", () => {
     }
     // The response set is in no listed set: not its writes, not its proposals and not its two reads.
     const responseTools = TOOL_CATALOG.filter((entry) => entry.toolset === "response").map((entry) => entry.name);
-    expect(responseTools.length).toBeGreaterThanOrEqual(12);
+    expect(responseTools.length).toBeGreaterThanOrEqual(11);
     for (const name of responseTools) expect(names, name).not.toContain(name);
-    for (const name of ["tellagen_get_incident_brief", "tellagen_preview_situation_report", "tellagen_list_proposals", "tellagen_get_status_update_share_options"]) {
+    for (const name of ["tellagen_preview_situation_report", "tellagen_list_proposals", "tellagen_get_status_update_share_options"]) {
       expect(names, name).not.toContain(name);
     }
     for (const name of [

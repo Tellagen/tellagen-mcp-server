@@ -18,6 +18,7 @@ export function registerSignInTool(server: McpServer, client: TellagenClient, ma
   server.registerTool(
     SIGN_IN_TOOL,
     {
+      title: "Sign in to Tellagen",
       description:
         "Sign the person in to Tellagen with their browser, with no API key to copy. Shows a short code and opens the browser. Tell the person the code and the address, then call this tool again with wait_seconds 20 until it says signed_in. The key goes to the system keychain; it never appears in a tool answer. Call it when Tellagen says it is not set up, or when the sign-in expired. It takes no address: the server is the one the person set up.",
       inputSchema: {
@@ -30,7 +31,7 @@ export function registerSignInTool(server: McpServer, client: TellagenClient, ma
           .describe("Wait up to this many seconds for the person to approve. Default 0: answer at once."),
         restart: z.boolean().optional().describe("Start a new sign-in even if one is open or the client is signed in."),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: { title: "Sign in to Tellagen", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (args) => {
       try {

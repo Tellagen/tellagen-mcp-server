@@ -1,6 +1,6 @@
 {
   "name": "@tellagen/mcp-server",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Tellagen MCP server: let your own AI client investigate incidents, post findings with evidence and write timeline events back to Tellagen.",
   "mcpName": "io.github.tellagen/mcp-server",
   "keywords": [
@@ -39,8 +39,10 @@
     "test:watch": "vitest",
     "lint": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "test:clients": "node scripts/client-contract.mjs",
     "prepublishOnly": "npm run build",
-    "contracts:update": "node scripts/update-contracts.mjs"
+    "contracts:update": "node scripts/update-contracts.mjs",
+    "api-routes:update": "node scripts/update-api-routes.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
@@ -48,6 +50,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "ajv": "^8.20.0",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4"
   },

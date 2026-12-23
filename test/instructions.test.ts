@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +38,29 @@ describe("the server instructions", () => {
       expect(session.mcp.getInstructions()).toBe(INSTRUCTIONS);
     } finally {
       await session.close();
+    }
+  });
+
+  // A client such as Claude Code cuts the instructions of a server after 4,096
+  // characters, so the line about an open run comes first and all of it fits.
+  it("have at most 4,096 characters with a run open, and name that run first", async () => {
+    const runId = "3f2b8a4e-9c1d-4f6b-8a2e-7d5c1b9e0f43";
+    const stateDir = mkdtempSync(join(tmpdir(), "tellagen-instructions-"));
+    try {
+      const api = new TellagenClient({ apiUrl: "https://test.api.tellagen.com", apiKey: "tllg_test", stateDir });
+      api.session.setActiveRun({ runId, pickedUpAt: new Date().toISOString(), serverCapabilities: [] });
+      const server = createServer(api);
+      const mcp = new Client({ name: "instructions-test", version: "1.0.0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), mcp.connect(b)]);
+      const instructions = mcp.getInstructions() ?? "";
+      await mcp.close();
+      await server.close();
+      expect(instructions.startsWith(`${openRunLine(runId)}\n\n`)).toBe(true);
+      expect(instructions).toContain(INSTRUCTIONS);
+      expect(instructions.length).toBeLessThanOrEqual(4096);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
     }
   });
 
@@ -243,7 +268,7 @@ describe("the diagnose prompt", () => {
     const session = await connect();
     try {
       const prompts = (await session.mcp.listPrompts()).prompts;
-      expect(prompts.map((prompt) => prompt.name)).toEqual(["diagnose"]);
+      expect(prompts.map((prompt) => prompt.name)).toEqual(["diagnose", "whats-active", "brief-me"]);
       expect(prompts[0]!.arguments?.map((arg) => [arg.name, arg.required ?? false])).toEqual([
         ["run", false],
         ["incident", false],

@@ -37,7 +37,8 @@ export const FEED_READ_TOOLS: readonly string[] = ["tellagen_list_proposals", "t
 /**
  * The toolsets that the Tellagen server of a feed start lists. The listener
  * sets TELLAGEN_TOOLSETS to this for a feed start only: a diagnosis run keeps
- * the default sets, and the propose tools are in `response`.
+ * the sets of the person's settings, and the propose tools are in `response`.
+ * The list of allowed tools is what holds a run to its tools, not this list.
  */
 export const FEED_TOOLSETS = "diagnosis,incidents,response";
 

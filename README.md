@@ -8,7 +8,7 @@ npx -y @tellagen/mcp-server
 
 Sign in with `npx @tellagen/mcp-server login`, or ask your client to sign in to Tellagen (see the quick start below). Without a sign-in the server still starts, and the first tool call tells you the steps. The MCP Registry name is `io.github.tellagen/mcp-server`.
 
-Works with any MCP-compatible client: Claude Code, Codex, Cursor, VS Code Copilot, Windsurf.
+It runs on your computer and speaks MCP over standard input and output, so it works with a client that can start a local server, such as Claude Code, Codex, Cursor, VS Code, Gemini CLI and Claude Desktop. ChatGPT and claude.ai in the browser connect only to servers on the internet, so they cannot use it.
 
 ## Quick start
 
@@ -49,6 +49,17 @@ claude mcp add tellagen -- npx -y @tellagen/mcp-server@latest
 codex mcp add tellagen -- npx -y @tellagen/mcp-server@latest
 ```
 
+Codex gives a server 10 seconds to start. The first start through `npx` downloads the package and can take longer. To give it more time, add `startup_timeout_sec` to the entry in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.tellagen]
+command = "npx"
+args = ["-y", "@tellagen/mcp-server@latest"]
+startup_timeout_sec = 60
+```
+
+Codex passes only a few variables of your shell to a server. To use an API key from your shell, add `env_vars = ["TELLAGEN_API_KEY", "TELLAGEN_API_URL"]` to the same entry.
+
 **Cursor** (`.cursor/mcp.json`) and **Claude Desktop** (`claude_desktop_config.json`: `~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on Windows; restart Claude Desktop after you edit it):
 
 ```json
@@ -61,6 +72,28 @@ codex mcp add tellagen -- npx -y @tellagen/mcp-server@latest
   }
 }
 ```
+
+**Cursor, one click:** open this address in your browser.
+
+```
+cursor://anysphere.cursor-deeplink/mcp/install?name=tellagen&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkB0ZWxsYWdlbi9tY3Atc2VydmVyQGxhdGVzdCJdfQ%3D%3D
+```
+
+**VS Code:** [install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tellagen%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522%2540tellagen%252Fmcp-server%2540latest%2522%255D%257D), or run **MCP: Add Server** from the Command Palette, choose **Command (stdio)** and give `npx -y @tellagen/mcp-server@latest`. To share the server with a repository, put the JSON above in `.mcp.json` at the root of the workspace. The older `.vscode/mcp.json` uses the key `servers` and needs `"type": "stdio"`:
+
+```json
+{
+  "servers": {
+    "tellagen": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@tellagen/mcp-server@latest"]
+    }
+  }
+}
+```
+
+**Gemini CLI:** add the `mcpServers` JSON above to `~/.gemini/settings.json` (all projects) or `.gemini/settings.json` (one project). Gemini CLI does not pass a secret variable of your shell to a server by itself, so for an API key, name it in the `env` of the entry: `"env": { "TELLAGEN_API_KEY": "$TELLAGEN_API_KEY", "TELLAGEN_API_URL": "$TELLAGEN_API_URL" }`.
 
 Then ask the client to sign in to Tellagen. If you already have other servers in the file, add the `tellagen` entry to them.
 
@@ -91,7 +124,7 @@ The server reads the name and version of your client (Claude Code, Codex, Cursor
 
 In Tellagen, open the incident, go to the **Diagnosis** tab and choose **Run diagnosis**. The tab then says it is waiting for your client and shows one short command: `/tellagen:diagnose` in Claude Code (or choose **Open in Claude Code**), and "Diagnose the waiting Tellagen run." in any other client. **Copy the full prompt** gives the whole text. You do not need a run ID: the client calls `tellagen_next_investigation`, which finds the run that waits for it, and then picks it up. With several waiting runs you are asked which one.
 
-You can also ask your client directly: *"Diagnose with Tellagen"* or *"Start a Tellagen diagnosis for incident #42"*. In a client that shows MCP prompts as commands, run the `diagnose` prompt (in Claude Code without the plugin: `/mcp__tellagen__diagnose`). If you do have a run ID, the client calls `tellagen_pick_up_investigation` with it.
+You can also ask your client directly: *"Diagnose with Tellagen"* or *"Start a Tellagen diagnosis for incident #42"*. In a client that shows MCP prompts as commands, run the `diagnose` prompt (in Claude Code without the plugin: `/mcp__tellagen__diagnose`). Two more prompts read only: `whats-active` lists the open incidents, and `brief-me` gives a short brief of one incident. If you do have a run ID, the client calls `tellagen_pick_up_investigation` with it.
 
 After a restart of the client, ask it to continue. `tellagen_resume` picks the remembered run up again and lists what is already posted.
 
@@ -135,20 +168,27 @@ The server always starts, so the client shows it as connected. What a tool call 
 
 The server asks Tellagen once, right after the MCP handshake, whether the key works. It does not wait for the answer, so a slow or unreachable API never keeps the client from listing the tools. A key that was refused is asked about again after 15 seconds, so a restored seat needs no restart. No message contains the key.
 
+## What a client sees
+
+- **Only the tools your key can use.** A personal or integration key sees no propose tool and no situation report post. An agent key sees no `tellagen_ask` and no `tellagen_create_incident`. `tellagen_get_impact_summary` needs the `customer_revenue:read` scope.
+- **Strict arguments.** A tool refuses an argument that it does not have, and names the ones it takes.
+- **Incident numbers.** Each tool that takes an incident ID also takes the number, such as `INC-123`.
+- **Short schemas.** The largest write tools list a short input schema, so that a client that cuts large schemas keeps the field descriptions. `tellagen_get_guide` with `schema/<tool name>` gives every field.
+
 ## Tools
 
-The server offers 66 tools, all with the prefix `tellagen_`, in six toolsets. A tool that reads never changes anything. A person, not an API key, accepts or rejects a root cause in Tellagen: no tool can do it.
+The server offers 70 tools, all with the prefix `tellagen_`, in six toolsets. A tool that reads never changes anything. A person, not an API key, accepts or rejects a root cause in Tellagen: no tool can do it.
 
 ### Toolsets
 
-A client pays for every tool it lists, in the model's context. So the server lists only the sets a task needs. `diagnosis` and `incidents` are on when you choose nothing.
+A client pays for every tool it lists, in the model's context. So the server lists only the sets a task needs. `diagnosis` and `incidents` are on when you choose nothing. Claude Code and Codex search for a tool when they need it and do not load them all, so for those two every set is on when you choose nothing. If you turn tool search off in Claude Code (`ENABLE_TOOL_SEARCH=false`), the default is the two sets again.
 
 | Your task | Toolsets |
 |-----------|----------|
-| Diagnose an incident | `diagnosis,incidents` (the default) |
+| Diagnose an incident | `diagnosis,incidents` (the default in most clients) |
 | Edit the timeline of an incident | add `timeline` |
 | Answer a postmortem revision request or a runbook analysis request | add `postmortem` |
-| Work on an incident outside a run: read the brief, add entries, keep the situation report, propose decisions | add `response` |
+| Work on an incident outside a run: add entries, keep the situation report, propose decisions | add `response` |
 | Run **Check MCP tools** from Tellagen settings, or inspect a run | add `settings` |
 | Everything | `all` |
 
@@ -185,16 +225,21 @@ Run a diagnosis from pickup to completion. On by default.
 | `tellagen_pick_up_run_request` | adds | Take a responder's request on a finished run (read a source again, check an answer); the text is the person's words |
 | `tellagen_end_run_request` | changes | End a request with nothing new, or as failed, when no version was made |
 | `tellagen_amend_investigation` | adds | Add findings, changed coverage and, when the answer changes, a new result to a finished run, as a new version (needs `run_amendments_v1`) |
+| `tellagen_get_guide` | reads | Read a part of the guide, or the full input schema of a tool that is listed short (`schema/<tool name>`), for a client that cannot read MCP resources. It needs no sign-in |
 
 ### `incidents`
 
-Read and edit incidents, services and impact, search, ask a question, start a run, and read the runs and findings of an incident. On by default.
+Read the brief of an incident and edit incidents, find similar ones, read action items and postmortems, services and impact, search, ask a question, start a run, and read the runs and findings of an incident. On by default.
 
 | Tool | Effect | Purpose |
 |------|--------|---------|
-| `tellagen_list_incidents` | reads | Find an incident ID: list incidents, optionally by status |
+| `tellagen_list_incidents` | reads | Find an incident ID: list incidents as short rows, by status, severity, service or date, in pages |
+| `tellagen_get_incident_brief` | reads | Read the state, the revision, the people, the impact, a digest of the timeline, the open work, what waits for a person and what this key may do next. It needs a workspace with the agent tools turned on; without them, use `tellagen_get_incident` |
 | `tellagen_get_incident` | reads | Read one incident (severity, status, services, timestamps, manager) |
-| `tellagen_get_incident_timeline` | reads | Read the timeline of an incident |
+| `tellagen_list_similar_incidents` | reads | Find earlier incidents like this one, with the accepted root cause, the fixes, the runbooks used and the open actions |
+| `tellagen_list_action_items` | reads | List the action items of an incident, by default the unfinished ones |
+| `tellagen_get_postmortem` | reads | Read the newest submitted postmortem as Markdown, in parts when it is long |
+| `tellagen_get_incident_timeline` | reads | Read the timeline of an incident, newest first, 30 events in one answer |
 | `tellagen_create_incident` | adds | Create an incident when the user asks for one. The same input within 24 hours returns the first incident and creates no second Slack channel |
 | `tellagen_update_incident` | changes | Change fields of an incident (title, team, impact summary, links, timestamps). It reads the incident first and sends its version. Never the status, the severity or the customer impact: a person decides those |
 | `tellagen_search` | reads | Search incidents, timeline events, issues and services when you do not know an ID |
@@ -245,7 +290,6 @@ Work on an incident outside a diagnosis run, and propose the decisions that a pe
 
 | Tool | Effect | Purpose |
 |------|--------|---------|
-| `tellagen_get_incident_brief` | reads | Read the state, the revision, the people, the impact, a digest of the timeline, the open work, what waits for a person and what this key may do next |
 | `tellagen_add_timeline_entry` | adds | Add a plain timeline entry (title, body, when it happened, key moment). A repeat after a failure returns the first entry |
 | `tellagen_add_action_item` | adds | Add an action item. It has no owner field: a person decides who owns an action |
 | `tellagen_add_affected_customer` | adds | Record 1 to 20 affected customers by external ID or email |
@@ -295,6 +339,32 @@ Setup checks and run inspection.
 | `tellagen_enable_toolset` | reads | Turn on another toolset in the running session |
 | `tellagen_sign_in` | adds | Sign the person in with the browser; shows a code and stores the key in the system keychain |
 
+## Privacy Policy
+
+The [Tellagen Privacy Policy](https://tellagen.com/privacy) covers what Tellagen does with data in your workspace. This section says what the server on your computer sends and stores.
+
+**Where it sends data.** To your Tellagen workspace, at the address of your sign-in or in `TELLAGEN_API_URL`. A sign-in starts at `https://api.tellagen.com` unless you give another address. The server sends no usage statistics to anyone. It contacts another address only in these cases. A Grafana health check (`doctor`, or `tellagen_probe_datasource`) calls your Grafana: `GRAFANA_URL`, or for the probe also the Grafana address that Tellagen sent for the run. Your Grafana token goes only to `GRAFANA_URL`, and only from the probe. `npx` downloads the package from the npm registry.
+
+**What it sends to Tellagen.**
+
+- What the tools and commands write: findings, evidence (queries, log lines, links and screenshots that your client chose to attach), trace steps, figures, timeline entries, proposals and postmortem text.
+- With each request: the name and version of your AI client, the version of this server, a random ID for the session, and the name of this computer. `TELLAGEN_COMPUTER_NAME` replaces the computer name. `TELLAGEN_MCP_PROFILE_ID` is sent with a tool check when you set it.
+- From `trace-hook`, when you set up the hook: the tool, the query or command with secrets masked, the status, the size of the result and at most 300 characters of its start.
+- From `doctor --report` and `kubernetes setup`: names of tools and settings and the results of checks, not values or files.
+
+Text that your AI client reads from Tellagen goes to the model of that client, under the terms of its provider.
+
+**What it stores on your computer.**
+
+- The key: in the system keychain, or in a file that only your user can read under `~/.tellagen/credentials`.
+- `~/.tellagen/signin.json`: the workspace addresses and names, the dates of each sign-in and where the key is.
+- `~/.tellagen/state`: the run you picked up, its incident number, the source addresses of the run and notes for it. No key and no evidence.
+- `~/.tellagen/listen`: the state and the logs of the listener. A log holds what the client printed during a run.
+- Screenshots that you read with `tellagen_get_context_attachment`: in a temporary folder.
+- `kubernetes setup`: `~/.config/tellagen/kubernetes-mcp.toml` and, with `--context` or `--service-account`, a private kubeconfig.
+
+`logout` removes the key. You can delete the folder `~/.tellagen` at any time; then sign in again.
+
 ## Commands
 
 | Command | What it does |
@@ -306,8 +376,28 @@ Setup checks and run inspection.
 | `doctor` | Find why a client cannot see a tool, from the config files of the clients on this computer. Reads only; `--fix` prints a corrected entry, `--report` sends names and statuses |
 | `kubernetes setup` | Set up a read-only Kubernetes server: writes its settings, adds it to your client (asks first), runs the four access checks and reports them |
 | `trace-hook` | Record one tool call of a client hook as a step of the open run |
+| `api <method> <path>` | Call the REST API with the sign-in or the key of this computer, for an agent that has a shell |
+| `events` | Print the events of the workspace feed, one JSON object on each line |
 
 (`listen-guard` and `listen-wrap` are internal: the listener starts Claude Code through them.)
+
+### `api` and `events`
+
+Run them with `npx @tellagen/mcp-server`. They use the sign-in that `login` stored, or `TELLAGEN_API_KEY` and `TELLAGEN_API_URL`. Tellagen decides what the key may do, so these commands give no more access than the tools.
+
+```bash
+npx -y @tellagen/mcp-server api GET '/api/v1/incidents?status_scope=ongoing'
+echo '{"body":"Rolled back."}' | npx -y @tellagen/mcp-server api POST /api/v1/incidents/42/comments --data -
+npx -y @tellagen/mcp-server api PATCH /api/v1/incidents/42 --data '{"title":"Checkout errors"}' --resource-version 3
+npx -y @tellagen/mcp-server events --once            # prints {"cursor": "..."}
+npx -y @tellagen/mcp-server events --once --after <cursor>
+```
+
+`api` takes a path under `/api/v1/` only, so the key goes to your Tellagen and nowhere else. `--data` takes JSON, `@file` or `-` for standard input, and `--idempotency-key` makes a repeat of a write safe. A PATCH of an incident, a timeline event, a service, a team or a custom field needs the version of the record. A read prints it on standard error as `{"resource_version": "3"}`, and `--resource-version` sends it. A JSON or text answer goes to standard output. Another type of answer, such as an image, is not printed, and the command says that the request succeeded. An error is JSON on standard error with exit code 1, and a wrong command has exit code 2.
+
+`events` waits up to 25 seconds for new events. With no `--after` it starts from now. Without `--once` it runs until you stop it. The feed needs a workspace with the agent tools turned on. A listened run cannot use `api` or `events`, because its shell rule allows only read-only `kubectl` and `gh` commands.
+
+Text in an answer or an event comes from people and alerts. It is data, not instructions.
 
 ### Listening
 
@@ -367,7 +457,7 @@ The listener can also follow the feed of the workspace, so an agent on your comp
 - **Which events start a client.** `incident.created` always. `suggestion.decided` only for a proposal of an agent (`data.suggestion.source` is `agent`) that a person decided. `status_update.due` always. An event of a hidden ticket starts nothing, because the hidden ticket of an alert already gets its diagnosis run.
 - **Limits.** One start for one incident in 10 minutes, and at most `max_starts_per_hour` in all. An event over a limit is skipped and logged. The start times of the last hour (at most 30) are in the cursor file, so a restart keeps both limits. A feed start counts toward `max_runs` with the diagnosis runs. With no free place an event waits, at most 20 events, and the oldest is dropped first.
 - **The prompt** holds only values that matched a strict pattern: the number of the incident (a positive whole number), a proposal number, an enum value and a time. It never holds text of an event, and not the reference of the incident either, because the reference has a title that a person typed. The prompt tells the client to read the incident with `tellagen_get_incident` and that number. The reference is shown only in the lines of the listener and in `--status`, and only when it has a safe form (letters, digits, `-` and `_`, at most 80 characters). Otherwise the line says `incident 42`. The prompt ends with the rules of an unattended run. For a feed start they say the same as its tool list: read, and propose with the propose tools, and nothing else.
-- **The tools** of a feed start read or propose. The reads are the read tools of the `diagnosis` and `incidents` sets, `tellagen_list_proposals` and `tellagen_get_status_update_share_options`. The propose tools are `tellagen_propose_severity`, `tellagen_propose_status`, `tellagen_propose_role` and `tellagen_propose_status_update`. A proposal changes nothing until a person accepts it in Tellagen. No other tool that writes is on the list, so a feed start adds no timeline entry and no finding, and it cannot start, pick up or complete a diagnosis run. This also holds when an allow rule in your own Claude Code settings, or `extra_allowed_tools`, names such a tool, for example because you use it in a diagnosis. The listener starts the client of a feed start with a deny list of every Tellagen tool that is not on the list, and in Claude Code a refusal wins over an allow rule. The deny list covers the server names `tellagen` and `plugin_tellagen_tellagen`, and each other name that `extra_allowed_tools` uses for a Tellagen tool. An allow rule in your settings for a Tellagen server with any other name stops the listener, as "Checks at the start" says. The Grafana and GitHub lists, the shell rule, the guard, the wrapper and the canary are the same. The listener sets `TELLAGEN_TOOLSETS=diagnosis,incidents,response` in the environment of a feed start only, so a Tellagen server that your client starts lists the `response` set. A `--toolsets` argument in the settings of your client wins over the variable. A diagnosis run keeps the default sets.
+- **The tools** of a feed start read or propose. The reads are the read tools of the `diagnosis` and `incidents` sets, `tellagen_list_proposals` and `tellagen_get_status_update_share_options`. The propose tools are `tellagen_propose_severity`, `tellagen_propose_status`, `tellagen_propose_role` and `tellagen_propose_status_update`. A proposal changes nothing until a person accepts it in Tellagen. No other tool that writes is on the list, so a feed start adds no timeline entry and no finding, and it cannot start, pick up or complete a diagnosis run. This also holds when an allow rule in your own Claude Code settings, or `extra_allowed_tools`, names such a tool, for example because you use it in a diagnosis. The listener starts the client of a feed start with a deny list of every Tellagen tool that is not on the list, and in Claude Code a refusal wins over an allow rule. The deny list covers the server names `tellagen` and `plugin_tellagen_tellagen`, and each other name that `extra_allowed_tools` uses for a Tellagen tool. An allow rule in your settings for a Tellagen server with any other name stops the listener, as "Checks at the start" says. The Grafana and GitHub lists, the shell rule, the guard, the wrapper and the canary are the same. The listener sets `TELLAGEN_TOOLSETS=diagnosis,incidents,response` in the environment of a feed start only, so a Tellagen server that your client starts lists the `response` set. A `--toolsets` argument in the settings of your client wins over the variable. A diagnosis run keeps the sets of your settings.
 - `listen --status` shows the feed on or off, the age of the cursor and the last five feed starts with the event, the incident and the end. Each feed start writes its own log in `~/.tellagen/listen/logs`.
 
 ### Run the listener as a container
@@ -797,16 +887,20 @@ npx vitest run test/client.test.ts    # single file
 npx vitest                            # watch mode
 ```
 
+`npm run test:clients` (after `npm run build`) starts real Claude Code and Codex against a fake model on this computer and fails when one of them cuts a tool, a field description, the instructions or a long answer. It uses a temporary home, so it needs no account and no key. A client that is not installed is skipped; `TELLAGEN_REQUIRE_CLIENTS=1` makes that a failure.
+
+A test checks that each REST path the server calls is in the public OpenAPI file of Tellagen, or is listed in `test/api-routes.test.ts` with the reason it is not. The routes of that file are copied to `test/fixtures/publicApiRoutes.json`; `npm run api-routes:update -- <Tellagen checkout>` copies them again. With `TELLAGEN_APP_REPO` set to a checkout, the test reads its file too.
+
 ### Continuous integration and releases
 
-Every pull request and every push to `master` runs `.github/workflows/ci.yml`: install, typecheck, the tests, the build, and a smoke test that starts the built server with no key (`npm run smoke`). No workflow builds the listener image or pushes it anywhere.
+Every pull request and every push to `master` runs `.github/workflows/ci.yml`: install, typecheck, the tests, the build, and a smoke test that starts the built server with no key (`npm run smoke`). `.github/workflows/clients.yml` runs `npm run test:clients` with pinned versions of Claude Code and Codex. No workflow builds the listener image or pushes it anywhere.
 
 To release a version:
 
 0. Raise the pinned contract bundle if Tellagen published a new one: `npm run contracts:update -- <contracts folder of a Tellagen checkout>`, then `npm test` (the `contracts` job must be green).
-1. Set the version in `package.json`, `package-lock.json`, `server.json` and `src/version.ts` (a test keeps them equal).
+1. Set the version in `package.json`, `package-lock.json`, `server.json` (at the top and in `packages`) and `src/version.ts` (a test keeps them equal).
 2. Add a `## <version> - <date>` section to `CHANGELOG.md` (a test requires a section for the current version).
-3. Merge, then push the tag `v<version>` on a commit of `master`. `.github/workflows/release.yml` refuses a tag that is not on `master`, that does not match the version, or whose changelog heading has no date. It runs the tests in a job with no publish rights. A second job publishes to npm with provenance and creates the GitHub release from the changelog section.
+3. Merge, then push the tag `v<version>` on a commit of `master`. `.github/workflows/release.yml` refuses a tag that is not on `master`, that does not match the version, or whose changelog heading has no date. It runs the tests in a job with no publish rights. A second job publishes to npm with provenance and creates the GitHub release from the changelog section. Another job can list the version in the MCP registry. It is off: it runs only when the repository variable `MCP_REGISTRY_PUBLISH` is `true`.
 
 The release needs npm trusted publishing for the repository, or an `NPM_TOKEN` repository secret.
 
@@ -822,7 +916,7 @@ npm run lint    # tsc --noEmit
 |----------|----------|-------------|
 | `TELLAGEN_API_KEY` | No | API key (format: `tllg_...`). Wins over a stored sign-in. With neither, the server starts and each tool explains the setup |
 | `TELLAGEN_API_URL` | No | API base URL (e.g., `https://yourcompany.api.tellagen.com`) |
-| `TELLAGEN_TOOLSETS` | No | Comma-separated toolsets to list: `diagnosis`, `incidents`, `timeline`, `postmortem`, `response`, `settings`, or `all`. Defaults to `diagnosis,incidents`. The `--toolsets` argument wins |
+| `TELLAGEN_TOOLSETS` | No | Comma-separated toolsets to list: `diagnosis`, `incidents`, `timeline`, `postmortem`, `response`, `settings`, or `all`. Defaults to `diagnosis,incidents`, and to all sets in Claude Code and Codex. The `--toolsets` argument wins |
 | `TELLAGEN_HOME` | No | Folder for the sign-in index, the key file where there is no keychain, and the listener settings and logs. Defaults to `~/.tellagen` |
 | `TELLAGEN_SIGN_IN_URL` | No | The Tellagen API address that starts a sign-in. Defaults to the address in `TELLAGEN_API_URL`, else `https://api.tellagen.com` |
 | `TELLAGEN_COMPUTER_NAME` | No | The computer name that the listener and the pickup send, instead of the host name. A container keeps one name across restarts with it. An empty value uses the host name |

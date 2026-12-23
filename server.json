@@ -6,11 +6,12 @@
     "url": "https://github.com/Tellagen/tellagen-mcp-server",
     "source": "github"
   },
-  "version": "0.13.0",
+  "version": "0.14.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@tellagen/mcp-server",
+      "version": "0.14.0",
       "transport": {
         "type": "stdio"
       },
@@ -30,7 +31,7 @@
           "name": "TELLAGEN_API_URL"
         },
         {
-          "description": "Toolsets to list, comma-separated: diagnosis, incidents, timeline, postmortem, settings, or all. Defaults to diagnosis,incidents.",
+          "description": "Toolsets to list, comma-separated: diagnosis, incidents, timeline, postmortem, response, settings, or all. Defaults to diagnosis,incidents, or all in a client that searches for tools.",
           "isRequired": false,
           "format": "string",
           "isSecret": false,

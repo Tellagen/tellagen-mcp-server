@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 /**
@@ -116,6 +119,11 @@ export const OTHER_GUIDE_RESOURCES: readonly GuideResource[] = [
     readWhen: "when the prompt carries a diagnostic_session_id",
   },
 ];
+
+/** The whole guide, as it ships with the package. */
+export function loadSkillGuide(): string {
+  return readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "SKILL.md"), "utf-8");
+}
 
 /** The text of one `## ` section of the guide, with its heading, up to the next `## `. */
 export function guideSection(guide: string, heading: string): string {

@@ -204,7 +204,8 @@ export function prometheusResultList(input: unknown): unknown {
   return input;
 }
 
-type SampleInput = [string | number, string | number | null] | { t: string | number; v: string | number | null };
+/** A [time, value] pair, or the same as an object. A pair with no time is skipped like one with no value. */
+type SampleInput = Array<string | number | null> | { t: string | number; v: string | number | null };
 
 /** Each series of the result with its samples in time order. A sample with no time or value is skipped. */
 export function readPrometheus(result: Array<{ metric?: Record<string, unknown>; values: SampleInput[] }>): RawSeries[] {
@@ -212,7 +213,7 @@ export function readPrometheus(result: Array<{ metric?: Record<string, unknown>;
     const samples = series.values
       .map((sample) => {
         const [t, v] = Array.isArray(sample) ? sample : [sample.t, sample.v];
-        return { t: toSeconds(t), v: toValue(v) };
+        return { t: typeof t === "string" || typeof t === "number" ? toSeconds(t) : null, v: toValue(v) };
       })
       .filter((s): s is RawSample => s.t !== null && s.v !== null)
       .sort((a, b) => a.t - b.t);

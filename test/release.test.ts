@@ -1,10 +1,13 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error a plain script with no type declarations
 import { changelogSection, isReleased } from "../scripts/changelog-section.mjs";
 import { MCP_SERVER_VERSION } from "../src/version.js";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const changelog = read("CHANGELOG.md");
 
@@ -156,6 +159,13 @@ describe("the workflows", () => {
     expect(ci).toContain("permissions:\n  contents: read");
   });
 
+  it("run the tests on the newest 1.x of the MCP SDK too, whose private parts the server uses", () => {
+    const job = ci.split("\n  newest-sdk:\n")[1]?.split(/\n  [a-z-]+:\n/)[0] ?? "";
+    expect(job).toContain("npm install --no-save @modelcontextprotocol/sdk@^1");
+    for (const step of ["npm ci", "npm run lint", "npm test", "npm run build"]) expect(job).toContain(step);
+    expect(job).toContain("node scripts/smoke.mjs");
+  });
+
   it("publish on a version tag only after the tests pass, with provenance, then create the release from the changelog", () => {
     expect(release).toMatch(/on:\n  push:\n    tags: \["v\*"\]/);
     const order = ["scripts/changelog-section.mjs", "npm ci", "npm run lint", "npm test", "npm run build", "npm publish --provenance", "gh release create"].map(
@@ -180,6 +190,29 @@ describe("the workflows", () => {
     // The token is exported only when the secret exists.
     expect(publishJob).toMatch(/if: env\.HAS_NPM_TOKEN == 'true'\n\s+env:\n\s+NODE_AUTH_TOKEN/);
     expect(publishJob.match(/NODE_AUTH_TOKEN/g)).toHaveLength(1);
+  });
+
+  it("refuse a tag that does not match both versions of server.json, before anything is published", () => {
+    const [testJob] = release.split("\n  publish:\n");
+    expect(testJob).toContain("require('./server.json').version");
+    expect(testJob).toContain("require('./server.json').packages[0].version");
+    // The step itself, run as the workflow runs it.
+    const step = runScripts(release).find((script) => script.includes("server.json"))!;
+    const run = (tag: string) => spawnSync("bash", ["-euo", "pipefail", "-c", step], { cwd: root, env: { PATH: process.env.PATH, TAG: tag }, encoding: "utf8" });
+    const version = JSON.parse(read("package.json")).version as string;
+    expect(run(`v${version}`).status, run(`v${version}`).stderr).toBe(0);
+    expect(run("v9.9.9").status).toBe(1);
+  });
+
+  it("publish to the MCP registry only when the repository variable turns it on, after the npm publish", () => {
+    const registry = release.split("\n  registry:\n")[1]!;
+    expect(registry).toContain("needs: publish");
+    expect(registry).toContain("if: vars.MCP_REGISTRY_PUBLISH == 'true'");
+    expect(registry).toContain("cosign verify-blob");
+    expect(registry).toMatch(/MCP_PUBLISHER_VERSION: v\d+\.\d+\.\d+\n/);
+    expect(registry).not.toMatch(/secrets\.|releases\/latest/);
+    expect(release.indexOf("mcp-publisher publish")).toBe(-1);
+    expect(registry).toContain('mcp-publisher" publish');
   });
 
   it("refuses a tag that is not on master and a changelog heading with no date", () => {
